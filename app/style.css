@@ -356,3 +356,10 @@ section > .sub, .cover-tools .sub, .stats + .switch { white-space: normal; overf
 .ios-hint .sub { white-space: normal; }
 .ios-hint .pill { justify-self: start; }
 .google-why .ios-note { color: var(--text, #fff); opacity: .85; }
+
+/* iPhone: без увеличения экрана при вводе и двойном нажатии, без системного меню по долгому нажатию */
+html.ios { touch-action: manipulation; -webkit-text-size-adjust: 100%; }
+html.ios * { -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+html.ios :is(input, select, textarea) { font-size: max(16px, 1em); }
+.ringtone-steps { margin: 8px 0 4px; padding-left: 20px; display: grid; gap: 6px; line-height: 1.4; color: var(--muted); white-space: normal; }
+.ringtone-steps b { color: #fff; }

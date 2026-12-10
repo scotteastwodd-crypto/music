@@ -143,3 +143,54 @@ async function toM4aForShare(file) {
     return null;
   }
 }
+
+// ---------- рингтон на iPhone ----------
+// Сайтам и обычным приложениям iPhone ставить звонок не даёт. Работает только путь через GarageBand от Apple:
+// готовим кусок 30 секунд (больше iPhone не принимает) и показываем, что нажимать.
+async function iosRingtone(id) {
+  const t = byId(id);
+  const file = t && await trackFile(id);
+  if (!file) return toast('Файла трека нет ни здесь, ни на Диске');
+  const from = current === id && audio.currentTime > 1 ? Math.floor(audio.currentTime) : 0;
+  const dialog = el('dialog', { className: 'where' });
+  const pick = (start) => async () => {
+    try {
+      ready.replaceChildren(el('div', { className: 'sub', textContent: 'Готовлю кусок 30 секунд…' })); // подсказки внизу экрана под окном не видно
+      const pcm = await new OfflineAudioContext(2, 1, 48000).decodeAudioData(await (await playableFile(file)).arrayBuffer());
+      const begin = Math.min(start * 48000, Math.max(0, pcm.length - 30 * 48000));
+      const length = Math.min(30 * 48000, pcm.length - begin);
+      // плавно заглушаем последние полсекунды, чтобы звонок не обрывался щелчком
+      const piece = new AudioBuffer({ numberOfChannels: pcm.numberOfChannels, length, sampleRate: 48000 });
+      for (let c = 0; c < pcm.numberOfChannels; c++) {
+        const data = pcm.getChannelData(c).slice(begin, begin + length);
+        for (let i = 0; i < 24000 && i < length; i++) data[length - 1 - i] *= i / 24000;
+        piece.copyToChannel(data, c);
+      }
+      const name = fileNameFor(t, { type: 'audio/wav' }).replace(/\.\w+$/, ' (рингтон).wav');
+      ready.replaceChildren(el('button', { className: 'option primary', textContent: 'Сохранить кусок', onclick: () => {
+        navigator.share({ files: [new File([toWav(piece)], name, { type: 'audio/wav' })] }).catch(() => {});
+      } }));
+    } catch (e) {
+      console.error(e);
+      ready.replaceChildren(el('div', { className: 'sub', textContent: 'Не получилось подготовить кусок. Попробуй ещё раз.' }));
+    }
+  };
+  const ready = el('div', { className: 'options' },
+    el('button', { className: 'option', textContent: 'С начала трека', onclick: pick(0) }),
+    from > 0 && el('button', { className: 'option', textContent: `С текущего места (${fmt(from)})`, onclick: pick(from) }));
+  const step = (bold, rest) => el('li', {}, el('b', { textContent: bold }), rest);
+  dialog.append(
+    el('p', { textContent: `Рингтон из «${t.title}»` }),
+    el('div', { className: 'sub', textContent: 'iPhone разрешает ставить звонок только через бесплатное приложение GarageBand от Apple. Это один раз и минуты две:' }),
+    el('ol', { className: 'ringtone-steps' },
+      step('Выбери, откуда начать', ', затем нажми «Сохранить кусок» → «Сохранить в Файлы».'),
+      step('Открой GarageBand', ' (бесплатно в App Store) → «+» → «Аудиорекордер» → «Голос».'),
+      step('Нажми значок дорожек', ' (третий слева вверху), потом значок петли справа вверху → «Файлы» → найди сохранённый кусок и перетащи его на дорожку.'),
+      step('Нажми ▼ слева вверху', ' → «Мои песни».'),
+      step('Зажми проект пальцем', ' → «Поделиться» → «Рингтон» → «Экспортировать» → «Использовать звук как» → «Стандартный рингтон».')),
+    ready,
+    el('div', { className: 'options' }, el('button', { className: 'option', textContent: 'Закрыть', onclick: () => dialog.close() })));
+  dialog.onclose = () => setTimeout(() => dialog.remove(), 300);
+  document.body.append(dialog);
+  dialog.showModal();
+}

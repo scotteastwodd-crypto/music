@@ -7,6 +7,8 @@ const REPO = 'scotteastwodd-crypto/music';
 let newVersion = null; // { version, url }
 
 const isAndroidApp = () => document.documentElement.classList.contains('android');
+// телефон с пальцем вместо мыши: Android-приложение или iPhone/iPad
+const touchPhone = () => isAndroidApp() || document.documentElement.classList.contains('ios');
 
 // 1.10 новее, чем 1.9
 function isNewer(candidate, current) {

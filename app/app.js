@@ -398,7 +398,7 @@ function trackList(ids, { context = ids, dates = false } = {}) {
       !selecting && more,
       selecting && el('span', { className: 'check' }, chosen && icon('check')));
     row.oncontextmenu = (e) => {
-      if (selecting || isAndroidApp()) return;
+      if (selecting || touchPhone()) return;
       e.preventDefault();
       trackMenu(id, atMouse(e));
     };
@@ -607,7 +607,7 @@ const atMouse = (e) => ({ mouse: true, getBoundingClientRect: () => ({ left: e.c
 
 function playlistMenu(p, e) {
   e.preventDefault();
-  if (isAndroidApp()) return; // на телефоне долгое нажатие занято перетаскиванием
+  if (touchPhone()) return; // на телефоне долгое нажатие занято перетаскиванием
   const anchor = atMouse(e);
   const ids = p.tracks.filter(byId);
   openMenu([
@@ -1086,6 +1086,7 @@ function trackMenu(id, anchor) {
     !onDevice.has(id) && option('Скачать на устройство', () => downloadForOffline([id])),
     option(isAndroidApp() || canShareFiles() ? 'Отправить файлом' : 'Сохранить файлом', () => shareTrack(id)),
     isAndroidApp() && option('Поставить на звонок или будильник…', () => setTimeout(() => ringtoneMenu(id, anchor))),
+    IOS && option('Сделать рингтон…', () => iosRingtone(id)),
     option(byId(id).cover ? 'Сменить обложку…' : 'Найти обложку…', () => pickCover(id)),
     option('Удалить везде', () => deleteTrack(id)),
   ].filter(Boolean));
@@ -1168,7 +1169,7 @@ document.addEventListener('contextmenu', (e) => {
 });
 // правой кнопкой по тому, что играет внизу
 $('#player').addEventListener('contextmenu', (e) => {
-  if (!current || isAndroidApp() || e.target.closest('input, select')) return;
+  if (!current || touchPhone() || e.target.closest('input, select')) return;
   e.preventDefault();
   trackMenu(current, atMouse(e));
 });
