@@ -320,12 +320,19 @@ const downloadForOffline = (ids) => withDrive(async () => {
 // iPhone: вход живёт час. Когда он истёк, а музыка не играет, на секунду заходим к Google и сразу возвращаемся —
 // без нажатий и пароля. Если Google попросит подтверждения, ничего не делаем: войдёшь кнопкой «Синхронизировать».
 function renewLoginQuietly() {
-  if (!loginByRedirect() || signedIn() || !localStorage.googleEmail || !navigator.onLine) return;
+  if (!loginByRedirect() || !localStorage.googleEmail || !navigator.onLine) return;
+  if (signedIn() && tokenUntil - Date.now() > 20 * 60000) return; // ещё больше 20 минут — рано
   if (storageMode() === 'local' || !autoSync() || !audio.paused || document.hidden) return;
   if (Date.now() - Number(localStorage.silentLoginAt || 0) < 10 * 60000) return; // не чаще раза в 10 минут
   localStorage.silentLoginAt = Date.now();
   redirectToGoogle(true);
 }
+// поставили музыку на паузу и не включают 20 секунд — удобный момент продлить вход заранее
+let pausedTimer = 0;
+addEventListener('DOMContentLoaded', () => { // плеер объявлен в app.js, он грузится позже
+  audio.addEventListener('pause', () => { clearTimeout(pausedTimer); pausedTimer = setTimeout(renewLoginQuietly, 20000); });
+  audio.addEventListener('play', () => clearTimeout(pausedTimer));
+});
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) hiddenAt = Date.now();

@@ -1130,7 +1130,7 @@ $('#seek').oninput = (e) => { if (audio.duration) audio.currentTime = e.target.v
 $('#volume').oninput = (e) => { userVolume = e.target.value / 100; localStorage.volume = e.target.value; applyVolume(); };
 
 audio.onplay = audio.onpause = renderPlayer;
-audio.onended = () => trackEnded();
+audio.onended = () => { if (!longStillCooking()) trackEnded(); };
 audio.ontimeupdate = () => {
   $('#time').textContent = fmt(audio.currentTime);
   $('#duration').textContent = fmt(audio.duration);

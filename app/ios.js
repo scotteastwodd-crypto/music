@@ -208,8 +208,10 @@ async function renderSound(track, file) {
   if (rendered.has(key)) { renderedKey = key; return rendered.get(key); }
   const plain = await playableFile(file);
   if ((track.duration || 0) > LONG_TRACK) {
-    // длинный микс сразу играет как есть, а басс и громкость включатся, когда куски будут готовы
+    // длинный микс: первые минуты обрабатываем сразу (секунда-две), остальное — пока играет
+    const start = await prepareLong(track, file, key, true).catch(() => null);
     if (!longJobs.has(key)) prepareLong(track, file, key);
+    if (start) { renderedKey = 'start:' + key; return start; }
     return plain;
   }
   const pcm = await new OfflineAudioContext(2, 1, 48000).decodeAudioData(await plain.arrayBuffer());
@@ -298,7 +300,7 @@ function iosApplyVolume() {
     const out = await sourceFor(id, file);
     if (id !== current) return;
     swapSource(out, renderedKey);
-  }, 400);
+  }, 120);
 }
 
 // Пока играет трек, заранее готовим два следующих и предыдущий:
@@ -364,8 +366,8 @@ const longJobs = new Set();
 const PIECE = 48000 * 60; // минута
 const WARM = 24000; // полсекунды перед куском
 
-async function prepareLong(track, file, key) {
-  longJobs.add(key);
+async function prepareLong(track, file, key, quick = false) {
+  if (!quick) longJobs.add(key);
   try {
     const start = new Uint8Array(await file.slice(0, 64).arrayBuffer());
     if (String.fromCharCode(...start.slice(0, 4)) !== 'OggS') return; // кусками умеем только наши сжатые треки
@@ -396,6 +398,24 @@ async function prepareLong(track, file, key) {
       own = Math.min(own, pcm.length);
       return { pcm, from: pcm.length - own, own };
     };
+
+    if (quick) { // начало трека: первые две минуты
+      const first = pieces.slice(0, 2);
+      const decoded = [];
+      for (const [n, piece] of first.entries()) decoded.push(await decodePiece(piece, n === 0));
+      let level = track.level;
+      if (!level) { // громкость пока не знаем — оцениваем по началу
+        let power = 0, blocks = 0, peak = 0;
+        for (const { pcm, from, own } of decoded) { const p = measurePart(pcm, from, own); power += p.power; blocks += p.blocks; peak = Math.max(peak, p.peak); }
+        level = { db: blocks ? 10 * Math.log10(power / blocks) : TARGET_DB, peak: peak || 1 };
+      }
+      const total = soundKey({ ...track, level }).total;
+      if (Math.abs(total - 1) < 0.01 && !bass) return null;
+      const parts = [];
+      let length = 0;
+      for (const { pcm, from, own } of decoded) { parts.push(new Blob([pcm16(await processPcm(pcm, total), from, own)])); length += own; }
+      return new Blob([wavHeader(2, length, 48000), ...parts], { type: 'audio/wav' });
+    }
 
     // 1) громкость трека, если ещё не измерена
     if (!track.level) {
@@ -428,8 +448,22 @@ async function prepareLong(track, file, key) {
   } catch (e) {
     console.warn('Длинный трек не обработался, играет как есть', e);
   } finally {
-    longJobs.delete(key);
+    if (!quick) longJobs.delete(key);
   }
+}
+
+// Начало длинного микса доиграло, а весь он ещё обрабатывается: продолжаем без обработки, не переходя к следующему.
+function longStillCooking() {
+  if (!IOS || !renderedKey.startsWith('start:')) return false;
+  const track = byId(current);
+  if (!track || audio.currentTime >= (track.duration || 0) - 2) return false;
+  const at = audio.currentTime;
+  done(store('files').get(current)).then(playableFile).then((plain) => {
+    swapSource(plain, 'plain:' + current);
+    audio.currentTime = at;
+    audio.play().catch(() => {});
+  });
+  return true;
 }
 
 // Средняя громкость куска (как measure, но для части записи и с суммами, чтобы сложить куски).
