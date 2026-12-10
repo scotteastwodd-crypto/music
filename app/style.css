@@ -430,3 +430,7 @@ html:not([data-theme="classic"]) #pl-popup { background: #1b1b24f2; }
 .playlist-bar .icon.round { background: none; border: 1.5px solid #ffffff2e; color: #ffffffcc; }
 .playlist-bar .icon.round:hover { background: #ffffff14; color: #fff; }
 .playlist-bar .icon.round.done { border-color: var(--accent); color: var(--accent); }
+.share-people { display: flex; flex-direction: column; gap: 6px; margin: 14px 0; }
+.share-people .person { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; border-radius: 12px; background: var(--hover); }
+.share-dialog .options .primary { background: var(--accent); color: #06130e; }
+.share-dialog .options .danger, #menu button.danger { color: #ff6b6b; }

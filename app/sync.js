@@ -121,7 +121,7 @@ const drive = {
       headers: { 'Content-Type': 'application/json', 'X-Upload-Content-Type': blob.type || 'application/octet-stream' },
       body: JSON.stringify(id ? { appProperties } : { name, appProperties }),
     });
-    await call(start.headers.get('Location'), { method: 'PUT', body: blob });
+    return (await call(start.headers.get('Location'), { method: 'PUT', body: blob })).json();
   },
   async download(id) {
     return (await call(`${API}/${id}?alt=media`)).blob();
@@ -199,7 +199,7 @@ async function sync(remote = drive, progress = () => {}) {
     const file = await done(store('files').get(track.id));
     const audio = find('audio', track.id);
     // загружаем новое и то, что сжали уже после загрузки
-    if (file && (!audio || (track.compressed && file.size === track.storedSize && Number(audio.size) !== file.size))) {
+    if (file && !track.remote && (!audio || (track.compressed && file.size === track.storedSize && Number(audio.size) !== file.size))) {
       progress(`Загружаю на Диск ${i + 1} из ${mergedTracks.length}: ${track.title}`);
       await remote.upload(file, track.title, { kind: 'audio', trackId: track.id }, audio?.id);
     }
@@ -209,7 +209,7 @@ async function sync(remote = drive, progress = () => {}) {
     let have = cover ? String(local.coverHave ?? local.coverVersion ?? 0) : '';
     const remoteCover = find('cover', track.id);
     const remoteVersion = remoteCover ? String(remoteCover.appProperties?.version || 0) : '';
-    if (cover && have === wanted && remoteVersion !== wanted) {
+    if (cover && !track.remote && have === wanted && remoteVersion !== wanted) {
       await remote.upload(cover, `обложка ${track.title}`, { kind: 'cover', trackId: track.id, version: wanted }, remoteCover?.id);
     } else if (remoteCover && remoteVersion === wanted && have !== wanted) {
       cover = await remote.download(remoteCover.id);
@@ -249,6 +249,8 @@ async function sync(remote = drive, progress = () => {}) {
 
 // Скачать аудио одного трека и оставить на устройстве.
 async function fetchAudio(id, remote = drive, files) {
+  const own = byId(id);
+  if (own?.remote) return fetchRemoteAudio(own); // трек из общего плейлиста лежит на Диске друга
   const found = (files || await remote.list()).find((f) => f.appProperties?.kind === 'audio' && f.appProperties?.trackId === id);
   if (!found) return null;
   const blob = await remote.download(found.id);
@@ -304,8 +306,10 @@ const syncNow = () => storageMode() === 'local'
   ? toast('Выбран режим «Только на этом устройстве»: на Диск ничего не отправляется. Сменить можно в настройках')
   : withDrive(async () => {
   await sync(drive, toast);
+  await shareSync().catch((e) => console.warn(e));
   localStorage[`${deletedKey}:synced`] = Date.now();
   await load();
+  await downloadShared();
   if (view.name === 'playlist' && !playlists.some((p) => p.id === view.id)) view = { name: 'home' };
   render();
   const { total, count } = autoDownload() ? await downloadMissing(wanted()) : { total: 0, count: 0 };

@@ -21,12 +21,14 @@ async function syncQuietly() {
   autoDirty = false;
   try {
     await signIn(true);
-    const changed = await sync(drive);
+    let changed = await sync(drive);
+    if (await shareSync().catch((e) => { console.warn(e); return false; })) changed = true;
     localStorage[`${deletedKey}:synced`] = Date.now();
     if (changed) {
       await refresh();
       if (autoDownload()) await downloadMissing(wanted());
     }
+    await downloadShared(); // треки друзей в общих плейлистах качаются всегда
   } catch (e) {
     autoDirty = true; // попробуем в следующий раз
     console.warn('Автосинхронизация не прошла:', e.message);

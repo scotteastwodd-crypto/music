@@ -638,10 +638,12 @@ function playlistMore(p, ids, anchor, first = []) {
     // подменю открываем после этого нажатия, иначе оно тут же закроется
     p && ids.length > 1 && ['Сортировать…', () => setTimeout(() => sortPlaylist(p, anchor))],
     '-',
+    p && CONFIG.apiKey && [p.share ? 'Совместный доступ…' : 'Сделать совместным…', () => (p.share ? shareDialog2(p) : startSharing(p))],
     ids.length > 0 && ['Поделиться плейлистом (файлом)', () => sharePlaylist(p, ids)],
     ids.some((id) => !onDevice.has(id)) && ['Скачать на устройство', () => downloadForOffline(ids)],
     '-',
-    p && ['Удалить плейлист', () => deletePlaylist(p), 'danger'],
+    p && !p.share && ['Удалить плейлист', () => deletePlaylist(p), 'danger'],
+    p?.share && [p.share.role === 'owner' ? 'Перестать делиться' : 'Выйти из плейлиста', () => dropShare(p), 'danger'],
   ], anchor);
 }
 
@@ -786,7 +788,7 @@ function libraryScreen() {
       el('div', { className: 'sub', textContent: sub })));
   return [
     el('header', { className: 'top' }, avatar(), el('h1', { textContent: 'Моя медиатека' }),
-      iconButton('plus', 'Создать плейлист', () => createPlaylist())),
+      iconButton('plus', 'Создать плейлист', (e) => newPlaylistMenu(e.currentTarget))),
     item('Любимые треки', `Плейлист · ${liked().length}`, coverEl(null, '♥', 'liked'), () => go({ name: 'liked' })),
     item('Часто слушаю', `Топ · ${topTracks().length}`, coverEl(null, '★', 'top'), () => go({ name: 'top' })),
     item('Недавно играли', `История · ${recentTracks().length}`, coverEl(null, '↺', 'recent'), () => go({ name: 'recent' })),
@@ -891,7 +893,7 @@ function playlistScreen(ids) {
     photo,
     el('div', {},
       el('h1', { textContent: name }),
-      el('div', { className: 'sub', textContent: `Треков: ${ids.length} · ${Math.round(total / 60)} мин` })));
+      el('div', { className: 'sub', textContent: `${playlist?.share ? `Общий · ${1 + Object.keys(playlist.share.people || {}).length} уч. · ` : ''}Треков: ${ids.length} · ${Math.round(total / 60)} мин` })));
   hero.style.setProperty('--hue', isLiked ? 255 : [...name].reduce((h, c) => (h + c.charCodeAt(0) * 7) % 360, 0));
   return [
     hero,
@@ -1190,6 +1192,7 @@ function trackMenu(id, anchor) {
       el('div', { className: 'meta' }, el('div', { className: 'title', textContent: t.title }), el('div', { className: 'sub', textContent: t.artist }))),
     playlistPickerOption([id]),
     open && option('Убрать из этого плейлиста', async () => {
+      if (open.share) return removeFromShared(open, id);
       open.tracks = open.tracks.filter((x) => x !== id);
       await savePlaylist(open);
       render();
@@ -1345,3 +1348,9 @@ document.addEventListener('drop', (e) => {
 })();
 
 if ('serviceWorker' in navigator && !window.desktop) navigator.serviceWorker.register('sw.js').catch(console.error);
+
+// «＋» в медиатеке: новый плейлист или вход в общий по ссылке из письма
+function newPlaylistMenu(anchor) {
+  if (!CONFIG.apiKey) return createPlaylist();
+  openMenu([['Создать плейлист', () => createPlaylist()], ['Ссылка из письма (общий плейлист)', () => pasteShareLink()]], anchor);
+}
