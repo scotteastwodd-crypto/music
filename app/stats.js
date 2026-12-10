@@ -26,9 +26,10 @@ function statsScreen(ids) {
   return [
     el('header', { className: 'top' }, iconButton('back', 'Назад', () => go({ name: 'home' })), el('h1', { textContent: top ? 'Часто слушаю' : 'Недавно играли' })),
     el('div', { className: 'sub hint', textContent: top ? 'Сверху — то, что ты включаешь чаще всего. Трек засчитывается после 30 секунд.' : 'Последние 50 треков, которые ты слушал, сверху — самые свежие.' }),
-    ids.length > 0 && el('div', { className: 'bar' },
+    ids.length > 0 && el('div', { className: 'bar playlist-bar' },
       el('button', { className: 'big-play', title: 'Играть', onclick: () => startList(ids) }, icon('play')),
-      pill('Поделиться', () => sharePlaylist({ name: top ? 'Часто слушаю' : 'Недавно играли' }, ids))),
+      ids.length > 1 && iconButton('shuffle', 'Перемешать и играть', () => shufflePlay(ids), 'round'),
+      iconButton('more', 'Ещё', (e) => { e.stopPropagation(); openMenu([['Поделиться плейлистом (файлом)', () => sharePlaylist({ name: top ? 'Часто слушаю' : 'Недавно играли' }, ids)]], e.currentTarget); }, 'round')),
     ids.length ? trackList(ids, top ? { plays: true } : {}) : empty('Пока пусто. Послушай что-нибудь — и здесь появятся треки.'),
   ];
 }

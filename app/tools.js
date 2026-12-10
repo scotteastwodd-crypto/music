@@ -363,3 +363,26 @@ async function importPlaylist(file) {
   go({ name: 'playlist', id: p.id });
   toast(`Плейлист «${p.name}»: новых треков ${added}` + (had ? `, уже были ${had}` : ''));
 }
+
+// ---------- присланное из Telegram и других приложений (Android: «Поделиться» → «Моя музыка») ----------
+let takingShared = false;
+window.takeSharedFiles = async () => {
+  if (!isAndroidApp() || takingShared) return;
+  takingShared = true;
+  try {
+    const { files = [] } = await nativeTools('takeShared');
+    if (!files.length) return;
+    toast(files.length > 1 ? `Получено файлов: ${files.length}, добавляю…` : `Добавляю «${files[0].name}»…`);
+    const list = [];
+    for (const f of files) {
+      const blob = await fetch(window.Capacitor.convertFileSrc(f.path)).then((r) => r.blob());
+      list.push(new File([blob], f.name, { type: f.mime || blob.type || '' }));
+    }
+    await addFiles(list);
+  } catch (e) {
+    console.error(e);
+    toast('Не получилось добавить присланный файл');
+  } finally {
+    takingShared = false;
+  }
+};

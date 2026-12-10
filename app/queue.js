@@ -1,7 +1,8 @@
 'use strict';
 // Что играет дальше: порядок (по списку, в обратном, вперемешку), повтор, очередь и таймер сна.
 
-const ORDERS = [['list', 'По списку'], ['reverse', 'В обратном порядке'], ['shuffle', 'Вперемешку без повторов']];
+const ORDERS = [['list', 'По списку'], ['reverse', 'В обратном порядке'], ['shuffle', 'Вперемешку без повторов'], ['smart', 'Умное перемешивание']];
+const mixing = () => order === 'shuffle' || order === 'smart';
 const REPEATS = [['off', 'Повтор выключен'], ['all', 'Повтор всего списка'], ['one', 'Повтор одного трека']];
 const pick = (list, value) => (list.some(([id]) => id === value) ? value : list[0][0]);
 let order = pick(ORDERS, localStorage.order);
@@ -22,11 +23,38 @@ function shuffled(ids) {
   return result;
 }
 
+// Умное перемешивание: любимые попадаются чаще, недавно игравшие — реже,
+// и один исполнитель не идёт два раза подряд, если есть из чего выбрать.
+function smartShuffled(ids) {
+  const now = Date.now();
+  const weight = (id) => {
+    const t = byId(id);
+    if (!t) return 1;
+    let w = 1;
+    if (t.liked) w *= 2.2;
+    if (t.plays) w *= 1 + Math.min(t.plays, 30) / 30; // часто слушаемые — немного чаще
+    const ago = now - (t.lastPlayed || 0);
+    if (ago < 3 * 3600e3) w *= 0.15; // играл последние 3 часа — пусть отдохнёт
+    else if (ago < 24 * 3600e3) w *= 0.5;
+    return w;
+  };
+  // случайный порядок с учётом веса: тяжёлые чаще оказываются ближе к началу
+  const list = ids.map((id) => ({ id, key: Math.random() ** (1 / weight(id)) })).sort((a, b) => b.key - a.key).map((x) => x.id);
+  const artist = (id) => (byId(id)?.artist || '').toLowerCase();
+  for (let i = 1; i < list.length; i++) {
+    if (artist(list[i]) !== artist(list[i - 1]) || !artist(list[i])) continue;
+    const j = list.findIndex((id, k) => k > i && artist(id) !== artist(list[i - 1]));
+    if (j > 0) list.splice(i, 0, ...list.splice(j, 1));
+  }
+  return list;
+}
+
 // Составляет порядок так, что anchor — текущее место в нём.
 function arrange(anchor) {
-  if (order === 'shuffle') {
+  if (mixing()) {
     const known = context.includes(anchor);
-    plan = [...(known ? [anchor] : []), ...shuffled(context.filter((id) => id !== anchor))];
+    const rest = context.filter((id) => id !== anchor);
+    plan = [...(known ? [anchor] : []), ...(order === 'smart' ? smartShuffled(rest) : shuffled(rest))];
     position = known ? 0 : -1;
   } else {
     plan = order === 'reverse' ? [...context].reverse() : [...context];
@@ -50,7 +78,7 @@ function followOrder(ids) {
 // Кнопка «Играть» у списка: с чего начать при выбранном порядке.
 function startList(ids) {
   if (!ids.length) return;
-  const first = order === 'reverse' ? ids[ids.length - 1] : order === 'shuffle' ? shuffled(ids)[0] : ids[0];
+  const first = order === 'reverse' ? ids[ids.length - 1] : order === 'smart' ? smartShuffled(ids)[0] : order === 'shuffle' ? shuffled(ids)[0] : ids[0];
   play(first, ids);
 }
 
@@ -76,7 +104,7 @@ function nextTrack(auto) {
   context = context.filter(byId);
   arrange(null);
   if (!navigator.onLine) plan = plan.filter(playable);
-  if (order === 'shuffle' && plan.length > 1 && plan[0] === last) plan.push(plan.shift());
+  if (mixing() && plan.length > 1 && plan[0] === last) plan.push(plan.shift());
   position = 0;
   return plan[0];
 }

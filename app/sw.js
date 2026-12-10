@@ -1,6 +1,6 @@
 // Чтобы приложение открывалось без интернета. Сначала сеть, при неудаче — сохранённая копия.
 const CACHE = 'my-music-v1';
-const FILES = ['./', 'index.html', 'style.css', 'mobile.js', 'config.js', 'ios.js', 'compress.js', 'sync.js', 'accounts.js', 'update.js', 'loudness.js', 'media.js', 'scenes.js', 'themes.js', 'autosync.js', 'storage.js', 'app.js', 'queue.js', 'crossfade.js', 'stats.js', 'library.js', 'session.js', 'covers.js', 'tools.js', 'motion.js',
+const FILES = ['./', 'index.html', 'style.css', 'mobile.js', 'config.js', 'ios.js', 'compress.js', 'sync.js', 'accounts.js', 'update.js', 'loudness.js', 'eq.js', 'media.js', 'scenes.js', 'themes.js', 'autosync.js', 'storage.js', 'app.js', 'queue.js', 'crossfade.js', 'stats.js', 'library.js', 'session.js', 'covers.js', 'tools.js', 'motion.js',
   'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {

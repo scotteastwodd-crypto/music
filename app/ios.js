@@ -187,8 +187,8 @@ let renderedKey = ''; // какие настройки вшиты в то, чт�
 
 const soundKey = (track) => {
   const level = normalizing() ? levelGain(track.level || TYPICAL_LEVEL) : 1;
-  const total = level * boost * 10 ** (-bass * 0.35 / 20);
-  return { total, key: `${track.id}|${total.toFixed(3)}|${bass}` };
+  const total = level * boost * 10 ** (-bass * 0.35 / 20) * eqHeadroom();
+  return { total, key: `${track.id}|${total.toFixed(3)}|${bass}|${eqSignature()}` };
 };
 
 // Файл для плеера: на iPhone — с обработкой, на остальных — как есть (для Safari — в WebM).
@@ -220,7 +220,7 @@ async function renderSound(track, file) {
     if (byId(track.id) === track) await done(store('tracks', 'readwrite').put(track));
     ({ total, key } = soundKey(track));
   }
-  if (Math.abs(total - 1) < 0.01 && !bass) { renderedKey = key; return plain; }
+  if (Math.abs(total - 1) < 0.01 && !bass && !eqOn()) { renderedKey = key; return plain; }
 
   const out = toWav(await processPcm(pcm, total));
   rendered.set(key, out);
@@ -241,8 +241,8 @@ async function processPcm(pcm, total) {
   low.type = 'lowshelf';
   low.frequency.value = 110;
   low.gain.value = bass;
-  const chain = [gain, low];
-  if (total > 1.001 || bass > 0) { // тот же ограничитель, что на компьютере: громко, но без треска
+  const chain = [gain, low, ...(eqOn() ? eqFilters(context) : [])];
+  if (total > 1.001 || bass > 0 || eqOn()) { // тот же ограничитель, что на компьютере: громко, но без треска
     const limiter = context.createDynamicsCompressor();
     limiter.threshold.value = -2;
     limiter.knee.value = 4;
@@ -410,7 +410,7 @@ async function prepareLong(track, file, key, quick = false) {
         level = { db: blocks ? 10 * Math.log10(power / blocks) : TARGET_DB, peak: peak || 1 };
       }
       const total = soundKey({ ...track, level }).total;
-      if (Math.abs(total - 1) < 0.01 && !bass) return null;
+      if (Math.abs(total - 1) < 0.01 && !bass && !eqOn()) return null;
       const parts = [];
       let length = 0;
       for (const { pcm, from, own } of decoded) { parts.push(new Blob([pcm16(await processPcm(pcm, total), from, own)])); length += own; }
@@ -429,7 +429,7 @@ async function prepareLong(track, file, key, quick = false) {
       if (byId(track.id) === track) await done(store('tracks', 'readwrite').put(track));
     }
     const { total, key: wanted } = soundKey(track);
-    if (Math.abs(total - 1) < 0.01 && !bass) return;
+    if (Math.abs(total - 1) < 0.01 && !bass && !eqOn()) return;
 
     // 2) обработка по кускам
     const parts = [];

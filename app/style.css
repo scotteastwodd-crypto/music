@@ -393,3 +393,40 @@ html:not([data-theme="classic"]) #pl-popup { background: #1b1b24f2; }
 
 .dupes { max-height: 45vh; overflow-y: auto; display: grid; gap: 8px; margin: 4px 0 10px; }
 .dupe .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* эквалайзер */
+.eq-box { display: grid; gap: 8px; }
+.eq { display: flex; justify-content: space-between; gap: 4px; max-width: 560px; padding: 8px 4px; }
+.eq-band { display: flex; flex-direction: column; align-items: center; gap: 6px; flex: 1; min-width: 0; }
+.eq-band input { writing-mode: vertical-lr; direction: rtl; width: 28px; height: 130px; accent-color: var(--accent); margin: 0; }
+.eq-value { font-size: 11px; color: var(--muted); min-height: 14px; }
+.eq-freq { font-size: 11px; color: var(--muted); }
+
+/* умное перемешивание: значок с точкой */
+#order.smart { position: relative; color: var(--accent); }
+#order.smart::after { content: ''; position: absolute; right: 6px; top: 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.eq-box { min-width: 0; }
+.eq-box select { max-width: 100%; justify-self: start; }
+.eq-box .sub { white-space: normal; }
+
+/* меню: группы, шапка трека, опасные пункты */
+#menu hr { border: 0; border-top: 1px solid #ffffff14; margin: 4px 8px; }
+#menu button.danger { color: #ff6b6b; }
+.menu-head { display: flex; align-items: center; gap: 12px; padding: 8px 10px 10px; margin-bottom: 4px; border-bottom: 1px solid #ffffff14; }
+.menu-head .cover { width: 44px; height: 44px; flex: none; font-size: 18px; }
+.menu-head .meta { min-width: 0; }
+.menu-head .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.menu-head .sub { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* кнопки плейлиста: круглые значки, как в Spotify */
+.playlist-bar { gap: 8px; }
+.playlist-bar .icon.round { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; color: var(--muted); }
+.playlist-bar .icon.round:hover { color: var(--text, #fff); background: var(--hover); }
+.playlist-bar .icon.round svg { width: 26px; height: 26px; }
+.playlist-bar .icon.round.done { color: var(--accent); }
+@media (max-width: 760px) {
+  .playlist-bar .big-play { order: 9; margin-left: auto; margin-right: 0; }
+  .menu-head { padding: 4px 8px 12px; }
+}
+.playlist-bar .icon.round { background: none; border: 1.5px solid #ffffff2e; color: #ffffffcc; }
+.playlist-bar .icon.round:hover { background: #ffffff14; color: #fff; }
+.playlist-bar .icon.round.done { border-color: var(--accent); color: var(--accent); }

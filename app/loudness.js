@@ -48,8 +48,8 @@ function applyVolume() {
   const track = byId(current);
   const level = normalizing() ? levelGain(track?.level || TYPICAL_LEVEL) : 1;
   // поднятый басс добавляет громкости: немного убавляем общий уровень, чтобы не упираться в ограничитель
-  const total = level * boost * 10 ** (-bass * 0.35 / 20);
-  if (!graph && (total > 1.001 || bass > 0 || crossfadeSeconds())) buildGraph();
+  const total = level * boost * 10 ** (-bass * 0.35 / 20) * eqHeadroom();
+  if (!graph && (total > 1.001 || bass > 0 || crossfadeSeconds() || eqOn())) buildGraph();
   if (!graph) {
     audio.volume = Math.min(1, userVolume * total);
     return;
@@ -60,6 +60,7 @@ function applyVolume() {
   // меняем плавно: резкий скачок слышен как щелчок
   gain.gain.setTargetAtTime(userVolume * total, context.currentTime, 0.12);
   low.gain.setTargetAtTime(bass, context.currentTime, 0.12);
+  eqGains().forEach((g, i) => graph.eq[i].gain.setTargetAtTime(g, context.currentTime, 0.12));
   if (!audio.paused) context.resume();
 }
 
@@ -79,10 +80,12 @@ function buildGraph() {
   limiter.attack.value = 0.004;
   limiter.release.value = 0.25;
   const fade = context.createGain(); // плавный переход между треками (crossfade.js)
-  context.createMediaElementSource(audio).connect(fade).connect(gain).connect(low).connect(limiter).connect(context.destination);
+  const eq = eqFilters(context);
+  const source = context.createMediaElementSource(audio).connect(fade).connect(gain).connect(low);
+  eq.reduce((from, filter) => from.connect(filter), low).connect(limiter).connect(context.destination);
   // после звонка или чужого видео система может приостановить звук: просыпаемся вместе с плеером
   context.onstatechange = () => { if (context.state !== 'running' && !audio.paused) context.resume().catch(() => {}); };
-  graph = { context, gain, low, fade, total: 1 };
+  graph = { context, gain, low, fade, eq, total: 1 };
 }
 
 // Уровень громкости трека: считаем один раз и запоминаем (он синхронизируется на другие устройства).
