@@ -1,0 +1,55 @@
+'use strict';
+// Синхронизация сама: после изменений, при запуске, при возвращении в приложение и раз в пару минут.
+// Окон входа не показывает: если доступа нет, тихо ждёт ручной синхронизации.
+
+let autoTimer;
+let autoDirty = false;
+const canAutoSync = () => autoSync() && !!window.desktop && !!account && navigator.onLine;
+
+function scheduleSync(delay = 4000) {
+  autoDirty = true;
+  clearTimeout(autoTimer);
+  autoTimer = setTimeout(syncQuietly, delay);
+}
+
+async function syncQuietly() {
+  clearTimeout(autoTimer);
+  if (!db || !canAutoSync()) return;
+  if (syncing || compressing) return scheduleSync();
+  syncing = true;
+  autoDirty = false;
+  try {
+    await signIn(true);
+    const changed = await sync(drive);
+    localStorage[`${deletedKey}:synced`] = Date.now();
+    if (changed) {
+      await refresh();
+      if (autoDownload()) await downloadMissing(wanted());
+    }
+  } catch (e) {
+    autoDirty = true; // попробуем в следующий раз
+    console.warn('Автосинхронизация не прошла:', e.message);
+  } finally {
+    syncing = false;
+  }
+}
+
+// Показывает пришедшее с Диска, не сбивая то, чем человек сейчас занят.
+async function refresh() {
+  while (dragging || document.querySelector('dialog[open]') || !$('#menu').hidden) await new Promise((ok) => setTimeout(ok, 500));
+  await load();
+  if (view.name === 'playlist' && !playlists.some((p) => p.id === view.id)) view = { name: 'home' };
+  if (view.name !== 'search') render();
+}
+
+function lastSynced() {
+  const at = Number(localStorage[`${deletedKey}:synced`]);
+  return el('div', { className: 'sub', textContent: at ? `Последняя синхронизация: ${new Date(at).toLocaleString('ru', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}` : 'Ещё не синхронизировалось' });
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) scheduleSync(500);
+  else if (autoDirty) syncQuietly(); // уходим из приложения: отправляем изменения сразу
+});
+window.addEventListener('online', () => scheduleSync(2000));
+setInterval(() => { if (!document.hidden) syncQuietly(); }, 120000);

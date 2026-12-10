@@ -1,0 +1,110 @@
+'use strict';
+// Связь с телефоном и компьютером: отправить трек файлом, поставить на звонок, запрос в интернет мимо ограничений браузера.
+
+const nativeTools = (method, data = {}) => window.Capacitor.nativePromise('Tools', method, data);
+
+function blobToBase64(blob) {
+  return new Promise((ok, fail) => {
+    const reader = new FileReader();
+    reader.onload = () => ok(String(reader.result).split(',')[1] || '');
+    reader.onerror = () => fail(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
+// Файл трека: с устройства, а если его здесь нет — с Диска.
+async function trackFile(id) {
+  let file = await done(store('files').get(id));
+  if (!file) await withDrive(async () => { toast('Скачиваю с Диска…'); file = await fetchAudio(id); });
+  return file || null;
+}
+
+// «Исполнитель - Название.ogg»: расширение по тому, что лежит внутри
+function fileNameFor(t, file) {
+  const type = file.type || '';
+  const original = (t.fileName || '').match(/\.(\w+)$/)?.[1]?.toLowerCase();
+  const ext = type.includes('ogg') ? 'ogg' : original && !['mp4', 'm4v', 'mov', 'webm'].includes(original) ? original : 'mp3';
+  const base = `${t.artist} - ${t.title}`.replace(/[\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+  return `${base || 'Трек'}.${ext}`;
+}
+
+const mimeFor = (name, file) => file.type || (name.endsWith('.mp3') ? 'audio/mpeg' : name.endsWith('.ogg') ? 'audio/ogg' : 'audio/*');
+
+// Кладём файл во временную папку приложения на телефоне — частями, чтобы большие файлы не застревали.
+async function nativeTemp(file, name) {
+  const { path } = await nativeTools('tempStart', { name });
+  const step = 3 * 1024 * 1024;
+  for (let at = 0; at < file.size; at += step) {
+    await nativeTools('tempAppend', { path, data: await blobToBase64(file.slice(at, at + step)) });
+  }
+  return path;
+}
+
+async function shareTrack(id) {
+  const t = byId(id);
+  const file = t && await trackFile(id);
+  if (!file) return toast('Файла трека нет ни здесь, ни на Диске');
+  const name = fileNameFor(t, file);
+  try {
+    if (isAndroidApp()) {
+      toast('Готовлю файл…');
+      const path = await nativeTemp(file, name);
+      await nativeTools('share', { path, mime: mimeFor(name, file), title: t.title });
+      return;
+    }
+    // на компьютере — обычное окно «Сохранить как»
+    const url = URL.createObjectURL(file);
+    el('a', { href: url, download: name }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (e) {
+    console.error(e);
+    toast(`Не получилось отправить файл: ${e.message || e}`);
+  }
+}
+
+// ---------- звонок, будильник, уведомления (только Android) ----------
+const SOUND_TYPES = [['ringtone', 'На звонок'], ['alarm', 'На будильник'], ['notification', 'На уведомления']];
+
+function ringtoneMenu(id, anchor) {
+  openMenu(SOUND_TYPES.map(([type, text]) => [text, () => setAsSound(id, type)]), anchor);
+}
+
+async function setAsSound(id, type) {
+  const t = byId(id);
+  const file = t && await trackFile(id);
+  if (!file) return toast('Файла трека нет ни здесь, ни на Диске');
+  const name = fileNameFor(t, file);
+  try {
+    toast('Сохраняю звук…');
+    const path = await nativeTemp(file, name);
+    const result = await nativeTools('setSound', { path, mime: mimeFor(name, file), type, title: `${t.artist} — ${t.title}` });
+    const what = { ringtone: 'звонок', alarm: 'будильник', notification: 'уведомления' }[type];
+    if (result.set) {
+      toast(`«${t.title}» стоит на ${what}` + (type === 'alarm' ? '. Если у будильника выбран свой звук, выбери этот трек в приложении «Часы».' : ''));
+    } else {
+      toast(`Трек сохранён в звуки телефона. Разреши приложению «Изменение системных настроек» и выбери «на ${what}» ещё раз — или выбери его сам в настройках звука.`);
+    }
+  } catch (e) {
+    console.error(e);
+    toast(`Не получилось: ${e.message || e}`);
+  }
+}
+
+// ---------- запрос в интернет (для обложек) ----------
+// Обычный запрос из страницы сайт с обложками не пропускает, поэтому идём через программу или телефон.
+async function webGet(url, binary = false) {
+  if (window.desktop?.web) {
+    const data = await window.desktop.web(url, binary);
+    return binary ? new Blob([data], { type: 'image/jpeg' }) : JSON.parse(data);
+  }
+  if (isAndroidApp()) {
+    const result = await nativeTools('get', { url, binary });
+    if (!binary) return JSON.parse(result.text);
+    const bytes = Uint8Array.from(atob(result.data), (c) => c.charCodeAt(0));
+    return new Blob([bytes], { type: 'image/jpeg' });
+  }
+  if (!binary && url.startsWith('https://api.deezer.com/')) return jsonp(url); // сайт в браузере, в том числе на iPhone
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`код ${res.status}`);
+  return binary ? res.blob() : res.json();
+}

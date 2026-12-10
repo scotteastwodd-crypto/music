@@ -1,0 +1,302 @@
+'use strict';
+// Всё, что нужно для iPhone и iPad (Safari и сайт на экране «Домой»).
+
+const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+if (IOS) document.documentElement.classList.add('ios');
+
+// ---------- формат ----------
+// Сжатые треки лежат в Ogg Opus, а Safari Ogg почти не понимает, хотя сам звук Opus играет внутри WebM.
+// Поэтому перед проигрыванием перекладываем те же пакеты звука в WebM: без пересжатия, качество то же.
+const probe = document.createElement('audio');
+const needsWebm = () => localStorage.forceWebm === 'on'
+  || (!probe.canPlayType('audio/ogg; codecs=opus') && !!probe.canPlayType('audio/webm; codecs=opus'));
+
+async function playableFile(file) {
+  if (!needsWebm()) return file;
+  const start = new Uint8Array(await file.slice(0, 64).arrayBuffer());
+  const isOgg = start[0] === 0x4f && start[1] === 0x67 && start[2] === 0x67 && start[3] === 0x53;
+  if (!isOgg || !String.fromCharCode(...start.slice(28, 36)).startsWith('OpusHead')) return file;
+  try {
+    return oggToWebm(new Uint8Array(await file.arrayBuffer()));
+  } catch (e) {
+    console.error('Не получилось переложить в WebM', e);
+    return file;
+  }
+}
+
+// Пакеты из страниц Ogg: сегменты по 255 байт склеиваются, пока не встретится короткий.
+function oggPackets(bytes) {
+  const packets = [];
+  let part = [];
+  for (let at = 0; at + 27 <= bytes.length;) {
+    if (bytes[at] !== 0x4f || bytes[at + 1] !== 0x67 || bytes[at + 2] !== 0x67 || bytes[at + 3] !== 0x53) throw new Error('Повреждённый Ogg');
+    const count = bytes[at + 26];
+    const sizes = bytes.subarray(at + 27, at + 27 + count);
+    let data = at + 27 + count;
+    for (const size of sizes) {
+      part.push(bytes.subarray(data, data + size));
+      data += size;
+      if (size < 255) {
+        const length = part.reduce((sum, p) => sum + p.length, 0);
+        const packet = new Uint8Array(length);
+        let o = 0;
+        for (const p of part) { packet.set(p, o); o += p.length; }
+        packets.push(packet);
+        part = [];
+      }
+    }
+    at = data;
+  }
+  return packets;
+}
+
+// Сколько отсчётов (при 48 кГц) в пакете Opus — по его первому байту.
+function opusSamples(packet) {
+  const config = packet[0] >> 3;
+  const frame = config < 12 ? [480, 960, 1920, 2880][config & 3]
+    : config < 16 ? [480, 960][config & 1]
+    : [120, 240, 480, 960][config & 3];
+  const code = packet[0] & 3;
+  const frames = code === 0 ? 1 : code < 3 ? 2 : (packet[1] & 0x3f);
+  return frame * frames;
+}
+
+// ---------- WebM (Matroska) ----------
+const ebmlId = (hex) => Uint8Array.from(hex.match(/../g), (h) => parseInt(h, 16));
+function ebmlSize(n) {
+  for (let length = 1; length <= 8; length++) {
+    if (n < 2 ** (7 * length) - 1) {
+      const out = new Uint8Array(length);
+      let v = n;
+      for (let i = length - 1; i >= 0; i--) { out[i] = v % 256; v = Math.floor(v / 256); }
+      out[0] |= 0x80 >> (length - 1);
+      return out;
+    }
+  }
+  throw new Error('Слишком большой элемент');
+}
+const joinBytes = (parts) => {
+  const out = new Uint8Array(parts.reduce((sum, p) => sum + p.length, 0));
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
+};
+const element = (id, ...payload) => {
+  const body = joinBytes(payload);
+  return joinBytes([ebmlId(id), ebmlSize(body.length), body]);
+};
+const uint = (id, value, width = 0) => {
+  const bytes = [];
+  let v = value;
+  do { bytes.unshift(v % 256); v = Math.floor(v / 256); } while (v > 0);
+  while (bytes.length < width) bytes.unshift(0);
+  return element(id, Uint8Array.from(bytes));
+};
+const float = (id, value) => {
+  const b = new Uint8Array(8);
+  new DataView(b.buffer).setFloat64(0, value);
+  return element(id, b);
+};
+const text = (id, value) => element(id, new TextEncoder().encode(value));
+
+function oggToWebm(bytes) {
+  const packets = oggPackets(bytes);
+  const head = packets[0];
+  if (!head || String.fromCharCode(...head.slice(0, 8)) !== 'OpusHead') throw new Error('Это не Opus');
+  const channels = head[9];
+  const preSkip = head[10] | (head[11] << 8);
+  const audioPackets = packets.slice(2).filter((p) => p.length);
+
+  // кластеры по ~5 секунд, у каждого блока время относительно начала кластера
+  const clusters = [];
+  let samples = 0, cluster = null;
+  for (const packet of audioPackets) {
+    const ms = Math.round(samples / 48);
+    if (!cluster || ms - cluster.time >= 5000) {
+      cluster = { time: ms, blocks: [] };
+      clusters.push(cluster);
+    }
+    const header = new Uint8Array(4);
+    header[0] = 0x81; // дорожка 1
+    new DataView(header.buffer).setInt16(1, ms - cluster.time);
+    header[3] = 0x80; // ключевой кадр
+    cluster.blocks.push(element('A3', header, packet));
+    samples += opusSamples(packet);
+  }
+  const duration = Math.max(0, (samples - preSkip) / 48);
+  const clusterBytes = clusters.map((c) => element('1F43B675', uint('E7', c.time), ...c.blocks));
+
+  const info = element('1549A966', uint('2AD7B1', 1000000), text('4D80', 'MyMusic'), text('5741', 'MyMusic'), float('4489', duration));
+  const tracks = element('1654AE6B', element('AE',
+    uint('D7', 1), uint('73C5', 1), uint('83', 2), text('86', 'A_OPUS'), element('63A2', head),
+    uint('56AA', Math.round(preSkip / 48000 * 1e9)), uint('56BB', 80000000),
+    element('E1', float('B5', 48000), uint('9F', channels))));
+  // оглавление для перемотки: где начинается каждый кластер (числа фиксированной ширины, чтобы размер не зависел от них)
+  const cuesFor = (positions) => element('1C53BB6B', ...clusters.map((c, i) => element('BB',
+    uint('B3', c.time, 8), element('B7', uint('F7', 1), uint('F1', positions[i], 8)))));
+  const before = info.length + tracks.length + cuesFor(clusters.map(() => 0)).length;
+  const positions = [];
+  let at = before;
+  for (const c of clusterBytes) { positions.push(at); at += c.length; }
+  const segment = element('18538067', info, tracks, cuesFor(positions), ...clusterBytes);
+  const ebml = element('1A45DFA3', uint('4286', 1), uint('42F7', 1), uint('42F2', 4), uint('42F3', 8),
+    text('4282', 'webm'), uint('4287', 4), uint('4285', 2));
+  return new Blob([ebml, segment], { type: 'audio/webm' });
+}
+
+// ---------- первый звук ----------
+// iPhone разрешает плееру звучать только после касания. Первое касание «разблокирует» плеер
+// короткой тишиной, и дальше треки включаются, даже если файл готовится чуть дольше.
+if (IOS) {
+  const silence = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
+  const unlock = () => {
+    if (audio.getAttribute('src')) return;
+    audio.src = silence;
+    audio.play().then(() => { audio.pause(); audio.removeAttribute('src'); audio.load(); }).catch(() => {});
+  };
+  document.addEventListener('touchend', unlock, { once: true, capture: true });
+}
+
+// ---------- запросы к каталогу обложек на сайте ----------
+// Каталог Deezer не отвечает страницам напрямую, но умеет отдавать ответ «через скрипт» (JSONP).
+let jsonpCount = 0;
+function jsonp(url) {
+  return new Promise((ok, fail) => {
+    const name = `deezerAnswer${Date.now()}${jsonpCount++}`;
+    const script = document.createElement('script');
+    const finish = () => { delete window[name]; script.remove(); clearTimeout(timer); };
+    const timer = setTimeout(() => { finish(); fail(new Error('Нет ответа')); }, 15000);
+    window[name] = (data) => { finish(); ok(data); };
+    script.onerror = () => { finish(); fail(new Error('Нет связи')); };
+    script.src = `${url}&output=jsonp&callback=${name}`;
+    document.head.append(script);
+  });
+}
+
+// ---------- звук на iPhone ----------
+// Обработка звука в браузере iPhone останавливает музыку при блокировке экрана.
+// Поэтому громкость, выравнивание и басс «вшиваем» в звук заранее, а играет обычный файл —
+// как любая музыка: в фоне, на заблокированном экране, с кнопками в шторке.
+const LONG_TRACK = 15 * 60; // длинные миксы не обрабатываем: не хватит памяти телефона
+const rendered = new Map(); // готовый звук: «трек|настройки» → файл
+let renderedKey = ''; // какие настройки вшиты в то, что играет сейчас
+
+const soundKey = (track) => {
+  const level = normalizing() ? levelGain(track.level || TYPICAL_LEVEL) : 1;
+  const total = level * boost * 10 ** (-bass * 0.35 / 20);
+  return { total, key: `${track.id}|${total.toFixed(3)}|${bass}` };
+};
+
+// Файл для плеера: на iPhone — с обработкой, на остальных — как есть (для Safari — в WebM).
+async function sourceFor(id, file) {
+  if (!IOS || localStorage.iosRender === 'off') return playableFile(file);
+  const track = byId(id);
+  try {
+    return await renderSound(track, file);
+  } catch (e) {
+    console.error('Не получилось обработать звук, играю как есть', e);
+    return playableFile(file);
+  }
+}
+
+async function renderSound(track, file) {
+  let { total, key } = soundKey(track);
+  if (rendered.has(key)) { renderedKey = key; return rendered.get(key); }
+  const plain = await playableFile(file);
+  if ((track.duration || 0) > LONG_TRACK) return plain;
+  const pcm = await new OfflineAudioContext(2, 1, 48000).decodeAudioData(await plain.arrayBuffer());
+  if (!track.level) { // заодно измеряем громкость — пригодится и на других устройствах
+    track.level = measure(pcm);
+    if (byId(track.id) === track) await done(store('tracks', 'readwrite').put(track));
+    ({ total, key } = soundKey(track));
+  }
+  if (Math.abs(total - 1) < 0.01 && !bass) { renderedKey = key; return plain; }
+
+  const context = new OfflineAudioContext(pcm.numberOfChannels, pcm.length, pcm.sampleRate);
+  const source = context.createBufferSource();
+  source.buffer = pcm;
+  const gain = context.createGain();
+  gain.gain.value = total;
+  const low = context.createBiquadFilter();
+  low.type = 'lowshelf';
+  low.frequency.value = 110;
+  low.gain.value = bass;
+  const chain = [gain, low];
+  if (total > 1.001 || bass > 0) { // тот же ограничитель, что на компьютере: громко, но без треска
+    const limiter = context.createDynamicsCompressor();
+    limiter.threshold.value = -2;
+    limiter.knee.value = 4;
+    limiter.ratio.value = 20;
+    limiter.attack.value = 0.004;
+    limiter.release.value = 0.25;
+    chain.push(limiter);
+  }
+  chain.reduce((from, to) => from.connect(to), source).connect(context.destination);
+  source.start();
+  const out = toWav(await context.startRendering());
+  rendered.set(key, out);
+  while (rendered.size > 3) rendered.delete(rendered.keys().next().value); // держим в памяти не больше трёх
+  renderedKey = key;
+  return out;
+}
+
+// Звук → WAV 16 бит: его iPhone играет сам, без браузерной обработки.
+function toWav(buffer) {
+  const channels = buffer.numberOfChannels, length = buffer.length, rate = buffer.sampleRate;
+  const out = new DataView(new ArrayBuffer(44 + length * channels * 2));
+  const word = (at, s) => [...s].forEach((c, i) => out.setUint8(at + i, c.charCodeAt(0)));
+  word(0, 'RIFF'); out.setUint32(4, 36 + length * channels * 2, true); word(8, 'WAVE'); word(12, 'fmt ');
+  out.setUint32(16, 16, true); out.setUint16(20, 1, true); out.setUint16(22, channels, true);
+  out.setUint32(24, rate, true); out.setUint32(28, rate * channels * 2, true); out.setUint16(32, channels * 2, true); out.setUint16(34, 16, true);
+  word(36, 'data'); out.setUint32(40, length * channels * 2, true);
+  const data = [...Array(channels)].map((_, c) => buffer.getChannelData(c));
+  let at = 44;
+  for (let i = 0; i < length; i++) {
+    for (let c = 0; c < channels; c++) {
+      const v = Math.max(-1, Math.min(1, data[c][i]));
+      out.setInt16(at, v < 0 ? v * 0x8000 : v * 0x7fff, true);
+      at += 2;
+    }
+  }
+  return new Blob([out.buffer], { type: 'audio/wav' });
+}
+
+// Поменяли громкость или басс во время трека: пересчитываем звук и продолжаем с того же места.
+let reworking = null;
+function iosApplyVolume() {
+  const track = byId(current);
+  if (!track || notLoaded() || soundKey(track).key === renderedKey) return;
+  clearTimeout(reworking);
+  reworking = setTimeout(async () => {
+    const id = current;
+    const file = await done(store('files').get(id));
+    if (!file || id !== current) return;
+    const out = await sourceFor(id, file);
+    if (id !== current) return;
+    const at = audio.currentTime, wasPlaying = !audio.paused;
+    if (audio.src.startsWith('blob:')) URL.revokeObjectURL(audio.src);
+    audio.src = URL.createObjectURL(out);
+    audio.currentTime = at;
+    if (wasPlaying) audio.play().catch(() => {});
+  }, 400);
+}
+
+// Пока играет трек, готовим следующий, чтобы переход был без паузы.
+let preparing = false;
+setInterval(async () => {
+  if (!IOS || preparing || audio.paused || !db) return;
+  const next = byId(userQueue[0] || plan[position + 1]);
+  if (!next || rendered.has(soundKey(next).key) || !onDevice.has(next.id)) return;
+  preparing = true;
+  try {
+    const file = await done(store('files').get(next.id));
+    const keep = renderedKey;
+    if (file) await renderSound(next, file);
+    renderedKey = keep; // играет всё ещё текущий трек
+  } catch (e) {
+    console.warn(e);
+  } finally {
+    preparing = false;
+  }
+}, 5000);

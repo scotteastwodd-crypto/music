@@ -1,0 +1,299 @@
+'use strict';
+// Синхронизация через Google Диск. Доступ drive.file: приложение видит только свои файлы.
+// На Диске лежат: library.json (описания и плейлисты), аудиофайлы и обложки.
+
+const API = 'https://www.googleapis.com/drive/v3/files';
+const UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
+let token = null;
+let tokenUntil = 0;
+let syncing = false;
+
+// ---------- вход ----------
+const loadScript = (src) => new Promise((ok, fail) => {
+  const script = Object.assign(document.createElement('script'), { src, onload: ok });
+  script.onerror = () => { script.remove(); fail(new Error('Нет связи с Google')); };
+  document.head.append(script);
+});
+
+const signedIn = () => token && Date.now() < tokenUntil;
+
+// На сайте пропуск Google живёт час: держим его до закрытия приложения, чтобы не входить после каждой перезагрузки.
+const keepToken = () => { sessionStorage.googleToken = JSON.stringify({ token, tokenUntil }); };
+try { ({ token, tokenUntil } = JSON.parse(sessionStorage.googleToken || '{}')); } catch { /* пропуска нет */ }
+
+// Сайт на экране «Домой» iPhone плохо открывает всплывающие окна, поэтому там вход — переходом на страницу Google и обратно.
+const loginByRedirect = () => IOS && navigator.standalone === true;
+const back = new URLSearchParams(location.hash.slice(1));
+if (back.get('access_token') && back.get('state') === sessionStorage.loginState) {
+  token = back.get('access_token');
+  tokenUntil = Date.now() + (Number(back.get('expires_in') || 3600) - 60) * 1000;
+  keepToken();
+  history.replaceState(null, '', location.pathname);
+}
+if (back.has('access_token') || back.has('error')) history.replaceState(null, '', location.pathname);
+
+function redirectToGoogle() {
+  const state = crypto.randomUUID();
+  sessionStorage.loginState = state;
+  const params = new URLSearchParams({
+    client_id: CONFIG.clientId, response_type: 'token', state, include_granted_scopes: 'true',
+    scope: 'https://www.googleapis.com/auth/drive.file', redirect_uri: location.origin + location.pathname,
+  });
+  location.href = `https://accounts.google.com/o/oauth2/v2/auth?${params}`;
+  return new Promise(() => {}); // страница сейчас уйдёт на Google
+}
+
+async function signIn(quiet = false) {
+  if (signedIn()) return;
+  if (window.desktop) { // в программе вход запоминается, браузер нужен только в первый раз
+    const r = account
+      ? await window.desktop.googleToken(account, quiet).catch((e) => { throw cleanError(e); })
+      : await addAccount();
+    token = r.access_token;
+    tokenUntil = Date.now() + (r.expires_in - 60) * 1000;
+    return;
+  }
+  if (loginByRedirect()) return redirectToGoogle();
+  if (!window.google?.accounts) await loadScript('https://accounts.google.com/gsi/client');
+  await new Promise((ok, fail) => {
+    google.accounts.oauth2.initTokenClient({
+      client_id: CONFIG.clientId,
+      scope: 'https://www.googleapis.com/auth/drive.file',
+      callback: (r) => {
+        if (r.error) return fail(new Error('Вход не выполнен'));
+        token = r.access_token;
+        tokenUntil = Date.now() + (r.expires_in - 60) * 1000;
+        keepToken();
+        ok();
+      },
+      error_callback: () => fail(new Error('Окно входа закрыто или заблокировано')),
+    }).requestAccessToken();
+  });
+}
+
+// ---------- запросы к Диску ----------
+async function call(url, options = {}) {
+  const res = await fetch(url, { ...options, headers: { Authorization: `Bearer ${token}`, ...options.headers } });
+  if (res.status === 401) token = null;
+  if (!res.ok) throw new Error(res.status === 403 ? 'Google отказал: проверь свободное место и настройку API' : `Ошибка Google Диска ${res.status}`);
+  return res;
+}
+
+const drive = {
+  async list() {
+    const files = [];
+    let page = '';
+    do {
+      const params = new URLSearchParams({
+        q: 'trashed = false', pageSize: '1000', orderBy: 'createdTime',
+        fields: 'nextPageToken, files(id, size, appProperties)',
+      });
+      if (page) params.set('pageToken', page);
+      const data = await (await call(`${API}?${params}`)).json();
+      files.push(...data.files);
+      page = data.nextPageToken;
+    } while (page);
+    return files;
+  },
+  // Новый файл, если id не задан, иначе замена содержимого.
+  async upload(blob, name, appProperties, id) {
+    const start = await call(`${UPLOAD}${id ? `/${id}` : ''}?uploadType=resumable`, {
+      method: id ? 'PATCH' : 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Upload-Content-Type': blob.type || 'application/octet-stream' },
+      body: JSON.stringify(id ? { appProperties } : { name, appProperties }),
+    });
+    await call(start.headers.get('Location'), { method: 'PUT', body: blob });
+  },
+  async download(id) {
+    return (await call(`${API}/${id}?alt=media`)).blob();
+  },
+  async trash(id) {
+    await call(`${API}/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{"trashed":true}' });
+  },
+};
+
+// ---------- удалённые записи ----------
+const deletions = () => JSON.parse(localStorage[deletedKey] || '{}');
+function markDeleted(id) {
+  localStorage[deletedKey] = JSON.stringify({ ...deletions(), [id]: Date.now() });
+  scheduleSync();
+}
+
+// Объединение двух списков: побеждает более свежая запись, удалённое не возвращается.
+function merge(local, remote, deleted) {
+  const result = new Map(remote.map((x) => [x.id, x]));
+  for (const item of local) {
+    const other = result.get(item.id);
+    if (!other || (item.updated || 0) >= (other.updated || 0)) result.set(item.id, item);
+  }
+  return [...result.values()].filter((x) => !deleted[x.id]);
+}
+
+// Плейлисты объединяем по трекам: если на телефоне и на ПК добавили разное, останется и то и другое.
+// base — состав плейлиста после прошлой синхронизации на этом устройстве, по нему видно, что убрали.
+function mergePlaylists(local, remote, deleted, base) {
+  return merge(local, remote, deleted).map((winner) => {
+    const mine = local.find((p) => p.id === winner.id);
+    const theirs = remote.find((p) => p.id === winner.id);
+    const old = base[winner.id];
+    if (!mine || !theirs || !old) return winner;
+    const other = winner === mine ? theirs : mine;
+    const tracks = [...new Set([...winner.tracks, ...other.tracks])]
+      .filter((id) => !deleted[id] && (!old.includes(id) || (mine.tracks.includes(id) && theirs.tracks.includes(id))));
+    return { ...winner, tracks };
+  });
+}
+const baseKey = () => `${deletedKey}:base`;
+
+// ---------- синхронизация ----------
+async function sync(remote = drive, progress = () => {}) {
+  progress('Синхронизация…');
+  const files = await remote.list();
+  const find = (kind, trackId) => files.find((f) => f.appProperties?.kind === kind && f.appProperties?.trackId === trackId);
+  const index = files.find((f) => f.appProperties?.kind === 'library');
+  // если library.json не читается, здесь будет ошибка и мы ничего не перезапишем
+  const cloud = index ? JSON.parse(await (await remote.download(index.id)).text()) : { tracks: [], playlists: [], deleted: {} };
+
+  const deleted = { ...cloud.deleted, ...deletions() };
+  const localTracks = await done(store('tracks').getAll());
+  const localPlaylists = await done(store('playlists').getAll());
+  const mergedTracks = merge(localTracks, cloud.tracks, deleted);
+  const base = JSON.parse(localStorage[baseKey()] || '{}');
+  const mergedPlaylists = mergePlaylists(localPlaylists, cloud.playlists, deleted, base);
+  let changed = false; // изменилось ли что-то на этом устройстве
+
+  // убрать удалённое на другом устройстве
+  for (const id of Object.keys(deleted)) {
+    if (localTracks.some((t) => t.id === id) || localPlaylists.some((p) => p.id === id)) changed = true;
+    await done(store('tracks', 'readwrite').delete(id));
+    await done(store('files', 'readwrite').delete(id));
+    await done(store('playlists', 'readwrite').delete(id));
+    for (const kind of ['audio', 'cover']) {
+      const file = find(kind, id);
+      if (file) await remote.trash(file.id);
+    }
+  }
+
+  for (const [i, track] of mergedTracks.entries()) {
+    const local = localTracks.find((t) => t.id === track.id);
+    const { cover: ignored, coverHave: mine, ...info } = track;
+    const file = await done(store('files').get(track.id));
+    const audio = find('audio', track.id);
+    // загружаем новое и то, что сжали уже после загрузки
+    if (file && (!audio || (track.compressed && file.size === track.storedSize && Number(audio.size) !== file.size))) {
+      progress(`Загружаю на Диск ${i + 1} из ${mergedTracks.length}: ${track.title}`);
+      await remote.upload(file, track.title, { kind: 'audio', trackId: track.id }, audio?.id);
+    }
+    // какая версия обложки нужна, какая лежит здесь и какая на Диске (у старых треков версии нет — это «0»)
+    let cover = local?.cover || null;
+    const wanted = String(track.coverVersion || 0);
+    let have = cover ? String(local.coverHave ?? local.coverVersion ?? 0) : '';
+    const remoteCover = find('cover', track.id);
+    const remoteVersion = remoteCover ? String(remoteCover.appProperties?.version || 0) : '';
+    if (cover && have === wanted && remoteVersion !== wanted) {
+      await remote.upload(cover, `обложка ${track.title}`, { kind: 'cover', trackId: track.id, version: wanted }, remoteCover?.id);
+    } else if (remoteCover && remoteVersion === wanted && have !== wanted) {
+      cover = await remote.download(remoteCover.id);
+      have = wanted;
+    }
+    // пока шла загрузка, трек могли изменить или удалить: свежее не затираем
+    const now = await done(store('tracks').get(track.id));
+    if (deletions()[track.id] || (now && (now.updated || 0) > (track.updated || 0))) continue;
+    if (!local || local.updated !== track.updated) changed = true;
+    await done(store('tracks', 'readwrite').put({ ...info, cover, coverHave: have }));
+  }
+  const editedMeanwhile = new Set();
+  for (const playlist of mergedPlaylists) {
+    const before = localPlaylists.find((p) => p.id === playlist.id);
+    const now = await done(store('playlists').get(playlist.id));
+    if (deletions()[playlist.id] || (now && (now.updated || 0) > (before?.updated || 0))) {
+      editedMeanwhile.add(playlist.id); // доделаем при следующей синхронизации
+      continue;
+    }
+    if (!before || JSON.stringify(before) !== JSON.stringify(playlist)) changed = true;
+    await done(store('playlists', 'readwrite').put(playlist));
+  }
+
+  const library = {
+    tracks: mergedTracks.map(({ cover, coverHave, ...info }) => info),
+    playlists: mergedPlaylists,
+    deleted,
+  };
+  if (!index || JSON.stringify(library) !== JSON.stringify(cloud)) {
+    await remote.upload(new Blob([JSON.stringify(library)], { type: 'application/json' }), 'library.json', { kind: 'library' }, index?.id);
+  }
+  localStorage[deletedKey] = JSON.stringify({ ...deleted, ...deletions() });
+  localStorage[baseKey()] = JSON.stringify(Object.fromEntries(mergedPlaylists
+    .map((p) => [p.id, editedMeanwhile.has(p.id) ? base[p.id] : p.tracks])));
+  return changed;
+}
+
+// Скачать аудио одного трека и оставить на устройстве.
+async function fetchAudio(id, remote = drive, files) {
+  const found = (files || await remote.list()).find((f) => f.appProperties?.kind === 'audio' && f.appProperties?.trackId === id);
+  if (!found) return null;
+  const blob = await remote.download(found.id);
+  await done(store('files', 'readwrite').put(blob, id));
+  onDevice.add(id);
+  setOffloaded(id, false);
+  return blob;
+}
+
+// ---------- то, что вызывается из интерфейса ----------
+async function withDrive(work) {
+  if (!CONFIG.clientId && !window.desktop) return toast('Google Диск ещё не настроен: см. файл НАСТРОЙКА.md');
+  if (syncing) return toast('Подожди, предыдущая операция ещё идёт');
+  syncing = true;
+  try {
+    await signIn();
+    localStorage.driveUsed = '1'; // вход уже был: объяснение про Google можно не раскрывать
+    await work();
+  } catch (e) {
+    console.error(e);
+    toast(e.message);
+  } finally {
+    syncing = false;
+  }
+}
+
+// Скачивает всё недостающее из списка, по три файла одновременно.
+async function downloadMissing(ids) {
+  const missing = ids.filter((id) => !onDevice.has(id));
+  if (!missing.length) return { total: 0, count: 0 };
+  navigator.storage?.persist?.(); // просим не удалять скачанное при нехватке места
+  const files = await drive.list();
+  const queue = [...missing];
+  let count = 0, finished = 0, failure = null;
+  const worker = async () => {
+    while (queue.length && !failure) {
+      const id = queue.shift();
+      try {
+        if (await fetchAudio(id, drive, files)) count++;
+        toast(`Скачано ${++finished} из ${missing.length}`);
+      } catch (e) {
+        failure = e; // нет сети или места: остальные не начинаем
+      }
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  render();
+  if (failure) throw failure;
+  return { total: missing.length, count };
+}
+
+const syncNow = () => storageMode() === 'local'
+  ? toast('Выбран режим «Только на этом устройстве»: на Диск ничего не отправляется. Сменить можно в настройках')
+  : withDrive(async () => {
+  await sync(drive, toast);
+  localStorage[`${deletedKey}:synced`] = Date.now();
+  await load();
+  if (view.name === 'playlist' && !playlists.some((p) => p.id === view.id)) view = { name: 'home' };
+  render();
+  const { total, count } = autoDownload() ? await downloadMissing(wanted()) : { total: 0, count: 0 };
+  toast('Синхронизировано' + (total ? `, скачано треков: ${count} из ${total}` : ''));
+});
+
+const downloadForOffline = (ids) => withDrive(async () => {
+  const { total, count } = await downloadMissing(ids);
+  toast(total ? `Скачано для офлайна: ${count} из ${total}` : 'Всё уже скачано');
+});

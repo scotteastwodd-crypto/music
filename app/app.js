@@ -1,0 +1,1203 @@
+'use strict';
+
+const $ = (s) => document.querySelector(s);
+const audio = new Audio();
+
+// ---------- хранилище (IndexedDB) ----------
+let db;
+const done = (req) => new Promise((ok, fail) => {
+  req.onsuccess = () => ok(req.result);
+  req.onerror = () => fail(req.error);
+});
+const store = (name, mode = 'readonly') => db.transaction(name, mode).objectStore(name);
+
+async function openDb() {
+  const req = indexedDB.open(dbName, 1);
+  req.onupgradeneeded = () => {
+    req.result.createObjectStore('tracks', { keyPath: 'id' });
+    req.result.createObjectStore('files'); // сами аудиофайлы, отдельно от описаний
+    req.result.createObjectStore('playlists', { keyPath: 'id' });
+  };
+  db = await done(req);
+}
+
+// ---------- состояние ----------
+let tracks = [];
+let onDevice = new Set(); // id треков, чьи файлы лежат на этом устройстве
+let playlists = [];
+let view = { name: 'home' };
+let current = null;
+let query = '';
+let selecting = null; // выбор нескольких треков: { target: id плейлиста или null, ids: Set }
+const isPhone = () => matchMedia('(max-width: 760px)').matches;
+const covers = new Map();
+
+const byId = (id) => tracks.find((t) => t.id === id);
+const liked = () => tracks.filter((t) => t.liked);
+
+function coverUrl(t) {
+  if (!t || !t.cover) return null;
+  if (!covers.has(t.id)) covers.set(t.id, URL.createObjectURL(t.cover));
+  return covers.get(t.id);
+}
+
+async function load() {
+  onDevice = new Set(await done(store('files').getAllKeys()));
+  tracks = (await done(store('tracks').getAll())).sort((a, b) => a.added - b.added);
+  playlists = (await done(store('playlists').getAll())).sort(playlistOrder);
+}
+
+// отметка времени нужна синхронизации: побеждает более свежее изменение
+const saveTrack = (t) => { t.updated = Date.now(); scheduleSync(); return done(store('tracks', 'readwrite').put(t)); };
+// сначала закреплённые, дальше как человек расставил, новые — в конце
+const playlistOrder = (a, b) => !!b.pinned - !!a.pinned
+  || (a.position ?? Infinity) - (b.position ?? Infinity) || a.created - b.created;
+const savePlaylist = (p) => { p.updated = Date.now(); scheduleSync(); return done(store('playlists', 'readwrite').put(p)); };
+
+// ---------- чтение тегов MP3 (ID3v2.3 / 2.4) ----------
+async function readTags(file) {
+  const tags = {};
+  const head = new Uint8Array(await file.slice(0, 10).arrayBuffer());
+  if (String.fromCharCode(...head.slice(0, 3)) !== 'ID3' || head[3] < 3) return tags;
+  const safe = (b, i) => (b[i] << 21) | (b[i + 1] << 14) | (b[i + 2] << 7) | b[i + 3];
+  const plain = (b, i) => ((b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]) >>> 0;
+  const body = new Uint8Array(await file.slice(10, 10 + safe(head, 6)).arrayBuffer());
+  const encodings = ['windows-1251', 'utf-16', 'utf-16be', 'utf-8'];
+
+  for (let i = 0; i + 10 <= body.length;) {
+    const id = String.fromCharCode(...body.slice(i, i + 4));
+    const size = head[3] === 4 ? safe(body, i + 4) : plain(body, i + 4);
+    if (!/^[A-Z0-9]{4}$/.test(id) || size <= 0) break;
+    const data = body.slice(i + 10, i + 10 + size);
+    const enc = encodings[data[0]] || 'utf-8';
+    if (id === 'TIT2' || id === 'TPE1') {
+      const text = new TextDecoder(enc).decode(data.slice(1)).split('\0').filter(Boolean).join(', ');
+      tags[id === 'TIT2' ? 'title' : 'artist'] = text.trim();
+    } else if (id === 'APIC') {
+      let p = data.indexOf(0, 1);
+      const mime = new TextDecoder().decode(data.slice(1, p));
+      p += 2; // конец строки и тип картинки
+      if (data[0] === 1 || data[0] === 2) {
+        while (p + 1 < data.length && (data[p] || data[p + 1])) p += 2;
+        p += 2;
+      } else {
+        p = data.indexOf(0, p) + 1;
+      }
+      tags.cover = new Blob([data.slice(p)], { type: mime || 'image/jpeg' });
+    }
+    i += 10 + size;
+  }
+  return tags;
+}
+
+const readDuration = (file) => new Promise((ok) => {
+  const probe = new Audio();
+  const url = URL.createObjectURL(file);
+  const finish = (value) => { URL.revokeObjectURL(url); ok(value); };
+  probe.preload = 'metadata';
+  probe.onloadedmetadata = () => finish(probe.duration);
+  probe.onerror = () => finish(null);
+  probe.src = url;
+});
+
+// ---------- видео ----------
+const isVideo = (f) => f.type.startsWith('video/') || /\.(mp4|m4v|mov|webm)$/i.test(f.name);
+
+// Из видео берём только звук и сразу сжимаем его, как обычный трек. Само видео не сохраняем.
+async function videoToAudio(file) {
+  try {
+    return await toOpus(file, quality || 128);
+  } catch (e) {
+    console.error(e);
+    return null;
+  }
+}
+
+// ---------- сжатие ----------
+let quality = Number(localStorage.quality ?? 128); // кбит/с, 0 = не сжимать
+let compressing = false;
+
+// Lossless сжимаем всегда, а MP3 и подобные — только если выигрыш заметный:
+// повторное сжатие файла с низким битрейтом портит звук и почти не экономит место.
+function worthCompressing(file, duration, coverSize = 0) {
+  if (!quality || !duration) return false;
+  const kbps = (file.size - coverSize) * 8 / duration / 1000;
+  return kbps > quality * 1.4;
+}
+
+// Возвращает то, что надо сохранить: сжатую копию или исходный файл.
+async function shrink(file, duration, coverSize) {
+  if (!worthCompressing(file, duration, coverSize)) return file;
+  try {
+    const opus = await toOpus(file, quality);
+    return opus && opus.size < file.size ? opus : file;
+  } catch (e) {
+    console.error(e);
+    return file;
+  }
+}
+
+const mb = (bytes) => `${(bytes / 1048576).toFixed(1)} МБ`;
+const storedSize = (t) => t.storedSize ?? t.size;
+
+async function compressExisting() {
+  if (compressing) return toast('Сжатие уже идёт');
+  const list = tracks.filter((t) => !t.compressed);
+  if (!quality) return toast('Сначала выбери качество сжатия');
+  if (!await ask('Сжать уже добавленные треки? Копии в приложении заменятся сжатыми, файлы на диске не изменятся.', '', false)) return;
+  compressing = true;
+  let count = 0, saved = 0;
+  try {
+    for (const [i, t] of list.entries()) {
+      toast(`Сжимаю ${i + 1} из ${list.length}: ${t.title}`);
+      const file = await done(store('files').get(t.id));
+      if (!file) continue;
+      const result = await shrink(file, t.duration, t.cover?.size);
+      if (result === file || !byId(t.id)) continue; // не нужно или трек уже удалили
+      await done(store('files', 'readwrite').put(result, t.id));
+      saved += file.size - result.size;
+      t.compressed = true;
+      t.storedSize = result.size;
+      await saveTrack(t);
+      count++;
+    }
+  } finally {
+    compressing = false;
+  }
+  render();
+  toast(count ? `Сжато треков: ${count}, освободилось ${mb(saved)}` : 'Сжимать нечего');
+}
+
+function qualityControls() {
+  const select = el('select', { className: 'pill', title: 'Качество новых треков' },
+    ...[[128, 'Opus 128 (советую)'], [96, 'Opus 96 (меньше)'], [192, 'Opus 192 (максимум)'], [0, 'Без сжатия']]
+      .map(([value, text]) => el('option', { value, textContent: text })));
+  select.value = quality;
+  select.onchange = () => { quality = Number(select.value); localStorage.quality = quality; };
+  return [select, el('button', { className: 'pill', textContent: 'Сжать добавленные', onclick: compressExisting })];
+}
+
+// ---------- добавление файлов ----------
+async function addFiles(fileList) {
+  const files = [...fileList].filter((f) => f.type.startsWith('audio/') || isVideo(f) || /\.(mp3|flac|wav|ogg|opus|m4a|aac)$/i.test(f.name));
+  if (!files.length) return toast('Среди файлов нет музыки');
+  const target = view.name === 'playlist' ? playlists.find((p) => p.id === view.id) : null;
+  let added = 0, skipped = 0, failed = 0;
+  const chosen = []; // всё, что человек сейчас выбрал: потом спросим, куда положить
+
+  for (const file of files) {
+    try {
+      let track = tracks.find((t) => t.fileName === file.name && t.size === file.size);
+      if (track) {
+        skipped++;
+      } else {
+        const duration = await readDuration(file);
+        if (duration === null) { failed++; continue; }
+        const tags = await readTags(file).catch(() => ({}));
+        const name = file.name.replace(/\.[^.]+$/, '');
+        const [first, ...rest] = name.split(' - ');
+        const video = isVideo(file);
+        if (video || worthCompressing(file, duration, tags.cover?.size)) toast(`${video ? 'Достаю звук из видео' : 'Сжимаю'}: ${file.name}`);
+        const stored = video ? await videoToAudio(file) : await shrink(file, duration, tags.cover?.size);
+        if (!stored) { failed++; continue; }
+        track = {
+          compressed: stored !== file, storedSize: stored.size,
+          id: crypto.randomUUID(),
+          title: tags.title || (rest.length ? rest.join(' - ') : name),
+          artist: tags.artist || (rest.length ? first : 'Неизвестный исполнитель'),
+          cover: tags.cover || null,
+          duration, fileName: file.name, size: file.size, liked: false, ...(video && { video: true }), added: Date.now() + added,
+          ...(stored.level && { level: stored.level }),
+        };
+        await done(store('files', 'readwrite').put(stored, track.id));
+        await saveTrack(track);
+        tracks.push(track);
+        onDevice.add(track.id);
+        added++;
+      }
+      chosen.push(track.id);
+    } catch (e) {
+      console.error(e);
+      failed++;
+    }
+  }
+  navigator.storage?.persist?.(); // просим браузер не удалять файлы при нехватке места
+  render();
+  if (added && view.name === 'home') scrollToNewest(); // новые треки внизу списка
+  toast(`Добавлено: ${added}` + (skipped ? `, уже были: ${skipped}` : '') + (failed ? `, не открылись: ${failed}` : ''));
+  if (chosen.length) await askDestination([...new Set(chosen)], target?.id);
+}
+
+// Куда положить только что добавленное. Закрыть окно = оставить в общем списке.
+function askDestination(ids, openId) {
+  const dialog = el('dialog', { className: 'where' });
+  const option = (text, run, className = '') => el('button', {
+    className: `option ${className}`, textContent: text,
+    onclick: async () => { dialog.close(); await run?.(); },
+  });
+  const addTo = (id) => async () => {
+    const playlist = playlists.find((p) => p.id === id); // список мог обновиться, пока выбирали
+    if (!playlist) return;
+    const fresh = ids.filter((x) => !playlist.tracks.includes(x));
+    playlist.tracks.push(...fresh);
+    await savePlaylist(playlist);
+    render();
+    toast(`Добавлено в «${playlist.name}»: ${fresh.length}`);
+  };
+  const open = playlists.find((p) => p.id === openId);
+  dialog.append(
+    el('p', { textContent: ids.length === 1 ? `Куда положить «${byId(ids[0]).title}»?` : `Куда положить треки (${ids.length})?` }),
+    el('div', { className: 'options' }, ...[
+      open && option(`В «${open.name}»`, addTo(open.id), 'accent'),
+      option('Только в общий список', null, open ? '' : 'accent'),
+      option('＋ Новый плейлист', () => createPlaylist(...ids)),
+      ...playlists.filter((p) => p.id !== openId).map((p) => option(`В «${p.name}»`, addTo(p.id))),
+    ].filter(Boolean)));
+  dialog.onclose = () => setTimeout(() => dialog.remove(), 300);
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+// ---------- плеер ----------
+// at — с какой секунды начать (продолжение после перезапуска)
+async function play(id, list, back = false, { at = 0 } = {}) {
+  const track = byId(id);
+  if (!track) return;
+  if (list) setContext(id, list);
+  let file = await done(store('files').get(id));
+  if (!file) {
+    await withDrive(async () => { toast('Скачиваю с Диска…'); file = await fetchAudio(id); });
+    if (!file) return;
+  }
+  if (audio.src) URL.revokeObjectURL(audio.src);
+  remember(id, back);
+  current = id;
+  resumeAt = null;
+  audio.src = URL.createObjectURL(await sourceFor(id, file));
+  if (at) audio.currentTime = at;
+  applyVolume();
+  measureTrack(id, file);
+  audio.play().catch(() => toast('Не получилось воспроизвести файл'));
+  saveSession();
+  if ('mediaSession' in navigator) {
+    const art = coverUrl(track);
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: track.title, artist: track.artist, artwork: art ? [{ src: art }] : [],
+    });
+  }
+  render();
+}
+
+function toggle() {
+  if (notLoaded()) return continueSession();
+  if (current) return audio.paused ? resumePlayback() : audio.pause();
+  const list = visibleIds();
+  startList(list);
+}
+
+const fmt = (s) => Number.isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}` : '0:00';
+
+// ---------- интерфейс ----------
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children.filter(Boolean));
+  return node;
+}
+
+function coverEl(url, fallback = '♪', extra = 'small') {
+  const node = el('div', { className: `cover ${extra}`, textContent: url ? '' : fallback });
+  if (url) node.style.backgroundImage = `url("${url}")`;
+  return node;
+}
+
+function visibleIds() {
+  // при добавлении «из загруженных» показываем всё, чего в плейлисте ещё нет
+  if (selecting?.target) {
+    const inside = playlists.find((p) => p.id === selecting.target)?.tracks || [];
+    return tracks.filter((t) => !inside.includes(t.id)).map((t) => t.id);
+  }
+  if (view.name === 'liked') return liked().map((t) => t.id);
+  if (view.name === 'playlist') {
+    return (playlists.find((p) => p.id === view.id)?.tracks || []).filter(byId);
+  }
+  if (view.name === 'search') {
+    const q = query.trim().toLowerCase();
+    return tracks.filter((t) => `${t.title} ${t.artist}`.toLowerCase().includes(q)).map((t) => t.id);
+  }
+  return tracks.map((t) => t.id);
+}
+
+// ---------- значки ----------
+const ICONS = {
+  play: '<path d="M7 4.5v15l13-7.5z" fill="currentColor" stroke="none"/>',
+  pause: '<path d="M7 4h3.6v16H7zm6.4 0H17v16h-3.6z" fill="currentColor" stroke="none"/>',
+  heart: '<path d="M12 20s-8-4.9-8-11a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 9c0 6.100-8 11-8 11z"/>',
+  heartFull: '<path d="M12 20s-8-4.9-8-11a4.500 4.500 0 0 1 8-2.8A4.500 4.500 0 0 1 20 9c0 6.100-8 11-8 11z" fill="currentColor"/>',
+  more: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.200"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  sync: '<path d="M20 11a8 8 0 0 0-14-4.500L4 9m0-5v5h5M4 13a8 8 0 0 0 14 4.500l2-2.500m0 5v-5h-5"/>',
+  check: '<path d="M5 12.500l4.500 4.500L19 7"/>',
+  back: '<path d="M15 5l-7 7 7 7"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="M16.500 16.500L21 21"/>',
+  down: '<path d="M12 5v14M6 13l6 6 6-6"/>',
+  pin: '<path d="M9 4h6l-1 7 3 3H7l3-3zM12 14v6"/>',
+  close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  inOrder: '<path d="M4 6h10M4 12h10M4 18h7M19 5v13m0 0l-3-3m3 3l3-3"/>',
+  reverse: '<path d="M4 6h7M4 12h10M4 18h10M19 19V6m0 0l-3 3m3-3l3 3"/>',
+  shuffle: '<path d="M3 7h4l10 10h4M3 17h4l3-3M14 10l3-3h4M18 4l3 3-3 3M18 14l3 3-3 3"/>',
+  repeat: '<path d="M4 12V9a3 3 0 0 1 3-3h13M17 3l3 3-3 3M20 12v3a3 3 0 0 1-3 3H4M7 21l-3-3 3-3"/>',
+  repeatOne: '<path d="M4 12V9a3 3 0 0 1 3-3h13M17 3l3 3-3 3M20 12v3a3 3 0 0 1-3 3H4M7 21l-3-3 3-3M10.500 10.500l2-1.500v6"/>',
+  queue: '<path d="M4 6h16M4 12h10M4 18h10M17 12.500v6l5-3z"/>',
+  moon: '<path d="M20 14.500A8 8 0 0 1 9.500 4 8 8 0 1 0 20 14.500z"/>',
+};
+
+// меняет значок только когда он другой, чтобы кнопки не мигали
+function setIcon(button, name) {
+  if (button.dataset.icon === name) return;
+  button.dataset.icon = name;
+  button.replaceChildren(icon(name));
+}
+
+function icon(name) {
+  const holder = document.createElement('span');
+  holder.className = 'ico';
+  holder.innerHTML = `<svg viewBox="0 0 24 24">${ICONS[name]}</svg>`; // только свои постоянные строки
+  return holder;
+}
+
+const iconButton = (name, title, onclick, extra = '') => el('button', { className: `icon ${extra}`, title, onclick }, icon(name));
+const pill = (text, onclick, name, extra = '') => el('button', { className: `pill ${extra}`, onclick }, name && icon(name), text);
+
+// ---------- списки ----------
+const addedAt = (t) => {
+  const when = new Date(t.added);
+  const thisYear = when.getFullYear() === new Date().getFullYear();
+  return when.toLocaleString('ru', { day: 'numeric', month: 'short', ...(thisYear ? {} : { year: 'numeric' }), hour: '2-digit', minute: '2-digit' });
+};
+const datesInPlaylists = () => localStorage.datesInPlaylists === 'on';
+
+// context — список, из которого играть (при поиске внутри плейлиста — весь плейлист)
+function trackList(ids, { context = ids, dates = false } = {}) {
+  return el('div', { className: 'tracks' }, ...ids.map((id, i) => {
+    const t = byId(id);
+    const chosen = selecting?.ids.has(id);
+    const like = iconButton(t.liked ? 'heartFull' : 'heart', 'В любимые', (e) => { e.stopPropagation(); toggleLike(id); }, t.liked ? 'on' : '');
+    const more = iconButton('more', 'Ещё', (e) => { e.stopPropagation(); trackMenu(id, more); });
+    const row = el('div', { className: 'row' + (id === current ? ' playing' : '') + (chosen ? ' chosen' : '') },
+      el('span', { className: 'num', textContent: i + 1 }),
+      coverEl(coverUrl(t)),
+      el('div', { className: 'meta' },
+        el('div', { className: 'title', textContent: t.title }),
+        el('div', { className: 'sub' },
+          onDevice.has(id) && el('span', { className: 'saved', textContent: '⬇ ', title: 'Скачан на это устройство' }),
+          t.artist,
+          dates && t.added && el('span', { className: 'when', textContent: ` · ${addedAt(t)}` }))),
+      !selecting && like,
+      !selecting && el('span', { className: 'len', textContent: fmt(t.duration) }),
+      !selecting && more,
+      selecting && el('span', { className: 'check' }, chosen && icon('check')));
+    row.oncontextmenu = (e) => {
+      if (selecting || isAndroidApp()) return;
+      e.preventDefault();
+      trackMenu(id, atMouse(e));
+    };
+    row.onclick = () => {
+      if (!selecting) return play(id, context);
+      selecting.ids[chosen ? 'delete' : 'add'](id);
+      render();
+    };
+    return row;
+  }));
+}
+
+const addButton = (extra = '') => pill('Добавить', () => $('#file-input').click(), 'plus', extra);
+const syncButton = () => pill('Синхронизировать', syncNow, 'sync');
+
+function offlineButton(ids) {
+  const missing = ids.filter((id) => !onDevice.has(id)).length;
+  const text = missing ? `Скачать всё (${missing})` : ids.length ? 'Всё скачано' : 'Скачать всё';
+  return pill(text, () => downloadForOffline(ids), !missing && ids.length ? 'check' : null);
+}
+
+// ---------- выбор нескольких треков ----------
+function select(target = null) {
+  selecting = { target, ids: new Set() };
+  render();
+}
+
+const stopSelecting = () => { selecting = null; render(); };
+
+async function addChosen(playlist) {
+  const added = [...selecting.ids].filter((id) => !playlist.tracks.includes(id));
+  playlist.tracks.push(...added);
+  await savePlaylist(playlist);
+  selecting = null;
+  go({ name: 'playlist', id: playlist.id });
+  toast(`Добавлено в «${playlist.name}»: ${added.length}`);
+}
+
+function selectionBar() {
+  const target = playlists.find((p) => p.id === selecting.target);
+  const confirm = el('button', { className: 'primary', textContent: target ? 'Добавить' : 'В плейлист…' });
+  confirm.onclick = (e) => {
+    e.stopPropagation();
+    if (!selecting.ids.size) return toast('Сначала отметь треки');
+    if (target) return addChosen(target);
+    openMenu([
+      ...playlists.map((p) => [p.name, () => addChosen(p)]),
+      ['＋ Новый плейлист', async () => {
+        const ids = [...selecting.ids];
+        selecting = null;
+        await createPlaylist(...ids);
+        render();
+      }],
+    ], confirm);
+  };
+  return el('div', { className: 'selection' },
+    pill('Отмена', stopSelecting),
+    el('span', { textContent: `Выбрано: ${selecting.ids.size}` }),
+    confirm);
+}
+
+function openMenu(items, anchor) {
+  const menu = $('#menu');
+  menu.replaceChildren(...items.map(([text, run]) => el('button', { textContent: text, onclick: () => { menu.hidden = true; run(); } })));
+  menu.hidden = false;
+  const r = anchor.getBoundingClientRect();
+  menu.style.left = `${Math.max(8, Math.min(r.left, innerWidth - menu.offsetWidth - 8))}px`;
+  menu.style.top = `${Math.max(8, Math.min(r.bottom, innerHeight - menu.offsetHeight - 8))}px`;
+}
+
+// ---------- экраны ----------
+// своё фото плейлиста, а если его нет — обложка первого трека
+const playlistImage = (p) => p.image || coverUrl(byId(p.tracks[0]));
+const playlistCover = (p, extra = 'small') => coverEl(playlistImage(p), '♪', extra);
+
+// Фото уменьшаем и кладём прямо в плейлист: так оно синхронизируется вместе с ним.
+async function squarePhoto(file, size = 480) {
+  const picture = await createImageBitmap(file);
+  const side = Math.min(picture.width, picture.height);
+  const canvas = Object.assign(document.createElement('canvas'), { width: size, height: size });
+  canvas.getContext('2d').drawImage(picture, (picture.width - side) / 2, (picture.height - side) / 2, side, side, 0, 0, size, size);
+  picture.close();
+  return canvas.toDataURL('image/jpeg', 0.82);
+}
+
+function pickPhoto(playlist) {
+  const input = el('input', { type: 'file', accept: 'image/*' });
+  input.onchange = async () => {
+    try {
+      const image = await squarePhoto(input.files[0]);
+      const p = playlists.find((x) => x.id === playlist.id); // список мог обновиться, пока выбирали
+      if (!p) return;
+      p.image = image;
+      await savePlaylist(p);
+      render();
+    } catch (e) {
+      console.error(e);
+      toast('Не получилось открыть эту картинку');
+    }
+  };
+  input.click();
+}
+
+async function removePhoto(p) {
+  p.image = null;
+  await savePlaylist(p);
+  render();
+}
+// ---------- порядок треков внутри плейлиста ----------
+// Меняется сам плейлист (и синхронизируется). Прежний порядок помним на этом устройстве, чтобы вернуть.
+const orderKey = (p) => `before:${p.id}`;
+
+async function reorderPlaylist(p, tracksInOrder, message) {
+  p.tracks = tracksInOrder;
+  await savePlaylist(p);
+  followOrder(p.tracks);
+  render();
+  toast(message);
+}
+
+function sortPlaylist(p, anchor) {
+  const change = (tracksInOrder, message) => {
+    localStorage[orderKey(p)] ||= JSON.stringify(p.tracks);
+    return reorderPlaylist(p, tracksInOrder, message);
+  };
+  const by = (...fields) => [...p.tracks].sort((a, b) => {
+    const x = byId(a);
+    const y = byId(b);
+    if (!x || !y) return !x - !y; // ещё не пришедшие с Диска остаются в конце
+    for (const field of fields) {
+      const diff = String(x[field] || '').localeCompare(String(y[field] || ''), 'ru', { numeric: true, sensitivity: 'base' });
+      if (diff) return diff;
+    }
+    return 0;
+  });
+  const restore = () => {
+    const before = JSON.parse(localStorage[orderKey(p)]).filter((id) => p.tracks.includes(id));
+    delete localStorage[orderKey(p)];
+    return reorderPlaylist(p, [...before, ...p.tracks.filter((id) => !before.includes(id))], 'Вернул прежний порядок');
+  };
+  openMenu([
+    ['Перемешать', () => change(shuffled(p.tracks), 'Плейлист перемешан')],
+    ['По названию', () => change(by('title', 'artist'), 'Отсортировано по названию')],
+    ['По исполнителю', () => change(by('artist', 'title'), 'Отсортировано по исполнителю')],
+    ['Перевернуть список', () => change([...p.tracks].reverse(), 'Список перевёрнут')],
+    ...(localStorage[orderKey(p)] ? [['Вернуть прежний порядок', restore]] : []),
+  ], anchor);
+}
+
+const empty = (text) => el('div', { className: 'empty', textContent: text });
+
+function avatar() {
+  return el('button', { className: 'avatar', title: 'Аккаунт и настройки', textContent: account ? account[0].toUpperCase() : '☺', onclick: () => go({ name: 'settings' }) });
+}
+
+const greeting = () => {
+  const h = new Date().getHours();
+  return h < 5 ? 'Доброй ночи' : h < 12 ? 'Доброе утро' : h < 18 ? 'Добрый день' : 'Добрый вечер';
+};
+
+function homeScreen(ids) {
+  const tile = (name, cover, open) => el('button', { className: 'card', onclick: open }, cover, el('span', { textContent: name }));
+  const update = updateButton();
+  return [
+    el('header', { className: 'top' }, avatar(), el('h1', { textContent: greeting() })),
+    update,
+    window.desktop && !account && el('button', { className: 'google-login', textContent: 'Войти через Google', onclick: (e) => { e.stopPropagation(); openAccount(e.currentTarget); } }),
+    el('div', { className: 'cards' },
+      tile('Любимые треки', coverEl(null, '♥', 'small liked'), () => go({ name: 'liked' })),
+      ...playlists.map((p) => Object.assign(tile(p.name, playlistCover(p), () => go({ name: 'playlist', id: p.id })), { oncontextmenu: (e) => playlistMenu(p, e) }))),
+    el('h2', { textContent: 'Все треки' }),
+    el('div', { className: 'bar' }, addButton('accent'), syncButton(), tracks.length > 0 && pill('Выбрать', () => select(), 'check'),
+      tracks.length > 8 && pill('К последним', scrollToNewest, 'down')),
+    ids.length ? trackList(ids, { dates: true }) : empty('Пока пусто. Нажми «Добавить», чтобы загрузить свою музыку.'),
+    ids.length > 0 && el('div', { className: 'sub hint', textContent: 'Сверху — самые первые треки, внизу — последние добавленные.' }),
+  ];
+}
+
+function scrollToNewest() {
+  const main = $('#main');
+  main.scrollTo({ top: main.scrollHeight, behavior: 'smooth' });
+}
+
+// ---------- закрепление и порядок плейлистов ----------
+async function togglePin(p) {
+  p.pinned = !p.pinned;
+  await savePlaylist(p);
+  playlists.sort(playlistOrder);
+  render();
+  toast(p.pinned ? `«${p.name}» закреплён наверху` : `«${p.name}» откреплён`);
+}
+
+// ids — плейлисты в новом порядке (только закреплённые или только обычные); остальные остаются на местах.
+async function placePlaylists(ids) {
+  const queue = ids.map((id) => playlists.find((p) => p.id === id)).filter(Boolean);
+  playlists = playlists.map((p) => (ids.includes(p.id) ? queue.shift() : p));
+  const moved = playlists.filter((p, place) => p.position !== place);
+  playlists.forEach((p, place) => { p.position = place; });
+  render();
+  for (const p of moved) await savePlaylist(p);
+}
+
+// Правая кнопка мыши (на ПК): то же, что кнопки плейлиста.
+const atMouse = (e) => ({ mouse: true, getBoundingClientRect: () => ({ left: e.clientX, right: e.clientX, bottom: e.clientY }) });
+
+function playlistMenu(p, e) {
+  e.preventDefault();
+  if (isAndroidApp()) return; // на телефоне долгое нажатие занято перетаскиванием
+  const anchor = atMouse(e);
+  const ids = p.tracks.filter(byId);
+  openMenu([
+    ids.length && ['Играть', () => startList(ids)],
+    ['Открыть', () => go({ name: 'playlist', id: p.id })],
+    [p.pinned ? 'Открепить' : 'Закрепить', () => togglePin(p)],
+    ['Переименовать', () => renamePlaylist(p)],
+    ['Своё фото', () => pickPhoto(p)],
+    p.image && ['Убрать фото', () => removePhoto(p)],
+    // подменю открываем после этого нажатия, иначе оно тут же закроется
+    ids.length > 1 && ['Сортировать…', () => setTimeout(() => sortPlaylist(p, anchor))],
+    ids.some((id) => !onDevice.has(id)) && ['Скачать на устройство', () => downloadForOffline(ids)],
+    ['Удалить плейлист', () => deletePlaylist(p)],
+  ].filter(Boolean), anchor);
+}
+
+// плейлисты: закреплённые и обычные между собой не смешиваются
+function movablePlaylist(node, p) {
+  node.dataset.playlist = p.id;
+  node.oncontextmenu = (e) => playlistMenu(p, e);
+  return draggable(node, p.id, p.pinned ? 'pinned' : 'usual', placePlaylists);
+}
+
+// треки внутри плейлиста
+function movableTracks(list, playlist) {
+  [...list.children].forEach((row, i) => {
+    const id = playlist.tracks.filter(byId)[i];
+    const menu = row.oncontextmenu;
+    // на телефоне долгое нажатие не должно открывать меню системы
+    row.oncontextmenu = (e) => { e.preventDefault(); menu?.(e); };
+    draggable(row, id, 'tracks', (ids) => placeTracks(playlist.id, ids));
+  });
+  return list;
+}
+
+async function placeTracks(playlistId, ids) {
+  const p = playlists.find((x) => x.id === playlistId);
+  if (!p) return;
+  const queue = [...ids];
+  // ещё не пришедшие с Диска треки остаются на своих местах
+  p.tracks = p.tracks.map((id) => (ids.includes(id) ? queue.shift() : id));
+  followOrder(p.tracks);
+  render();
+  await savePlaylist(p);
+}
+
+// Зажал и перетащил выше или ниже: пальцем или мышью.
+let dragging = false;
+
+function draggable(node, key, group, dropped) {
+  node.dataset.key = key;
+  node.dataset.group = group;
+  node.classList.add('movable');
+  node.ondragstart = (e) => e.preventDefault();
+  // пока тащим, список под пальцем не прокручивается
+  node.addEventListener('touchmove', (e) => { if (node.classList.contains('dragging')) e.preventDefault(); }, { passive: false });
+  node.addEventListener('click', (e) => {
+    if (!node.dataset.moved) return;
+    delete node.dataset.moved; // это отпустили после перетаскивания, а не нажали
+    e.stopImmediatePropagation();
+    e.preventDefault();
+  }, true);
+
+  node.addEventListener('pointerdown', (down) => {
+    const inner = down.target.closest('button'); // сердечко и «ещё» внутри строки трека
+    if (down.button !== 0 || dragging || (inner && inner !== node)) return;
+    delete node.dataset.moved;
+    let y = down.clientY;
+    let grabbed = 0; // за какое место строки взялись
+    let shift = 0;
+    let active = false;
+    let scrolling;
+    const timer = setTimeout(begin, 350);
+
+    function begin() {
+      if (!node.isConnected) return stop();
+      clearTimeout(timer);
+      active = dragging = true;
+      grabbed = y - node.getBoundingClientRect().top;
+      node.classList.add('dragging');
+      navigator.vibrate?.(30);
+      scrolling = setInterval(edgeScroll, 20);
+    }
+
+    // у верхнего и нижнего края список сам прокручивается, пока держишь
+    function edgeScroll() {
+      const box = node.closest('#main, #sidebar .box');
+      if (!box || !node.isConnected) return;
+      const { top, bottom } = box.getBoundingClientRect();
+      const speed = y < top + 70 ? -9 : y > Math.min(bottom, innerHeight) - 70 ? 9 : 0;
+      if (!speed) return;
+      box.scrollTop += speed;
+      follow();
+    }
+
+    // соседи расступаются: переставляем их, а саму строку двигаем за пальцем
+    function follow() {
+      const same = (other) => other?.dataset.group === node.dataset.group;
+      let other;
+      while (same(other = node.previousElementSibling) && y < other.getBoundingClientRect().top + other.offsetHeight / 2) node.after(other);
+      while (same(other = node.nextElementSibling) && y > other.getBoundingClientRect().top + other.offsetHeight / 2) node.before(other);
+      shift = y - grabbed - (node.getBoundingClientRect().top - shift);
+      node.style.transform = `translateY(${shift}px)`;
+    }
+
+    function move(e) {
+      if (e.pointerId !== down.pointerId) return;
+      const far = Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) > 8;
+      y = e.clientY;
+      if (!active) {
+        if (!far) return;
+        if (e.pointerType !== 'mouse') return stop(); // палец повёл сразу: это прокрутка
+        begin();
+      }
+      follow();
+    }
+
+    function stop(e) {
+      if (e && e.pointerId !== down.pointerId) return;
+      clearTimeout(timer);
+      clearInterval(scrolling);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', stop);
+      window.removeEventListener('pointercancel', stop);
+      if (!active) return;
+      active = dragging = false;
+      node.classList.remove('dragging');
+      node.style.transform = '';
+      node.dataset.moved = '1';
+      if (!node.isConnected) return; // экран успели перерисовать
+      if (e.type === 'pointercancel') return render();
+      dropped([...node.parentElement.children]
+        .filter((x) => x.dataset.key && x.dataset.group === node.dataset.group)
+        .map((x) => x.dataset.key));
+    }
+
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', stop);
+    window.addEventListener('pointercancel', stop);
+  });
+  return node;
+}
+
+function libraryScreen() {
+  const item = (name, sub, cover, open) => el('button', { className: 'pl big', onclick: open },
+    cover,
+    el('div', { className: 'meta' },
+      el('div', { className: 'title', textContent: name }),
+      el('div', { className: 'sub', textContent: sub })));
+  return [
+    el('header', { className: 'top' }, avatar(), el('h1', { textContent: 'Моя медиатека' }),
+      iconButton('plus', 'Создать плейлист', () => createPlaylist())),
+    item('Любимые треки', `Плейлист · ${liked().length}`, coverEl(null, '♥', 'liked'), () => go({ name: 'liked' })),
+    ...playlists.map((p) => movablePlaylist(item(p.name, `${p.pinned ? '📌 ' : ''}Плейлист · ${p.tracks.length}`, playlistCover(p, ''), () => go({ name: 'playlist', id: p.id })), p)),
+    playlists.length > 1 && el('div', { className: 'sub hint', textContent: 'Зажми плейлист и перетащи выше или ниже. Закрепить можно внутри плейлиста.' }),
+  ];
+}
+
+function themePicker() {
+  return el('div', { className: 'themes' }, ...THEMES.map(([id, name]) => {
+    const button = el('button', {
+      className: `theme ${id}` + (theme() === id ? ' active' : ''),
+      onclick: () => { localStorage.theme = id; applyTheme(); render(); },
+    }, el('span', { textContent: name }));
+    // живые темы показываем кадром из самой сцены
+    if (SCENES[id]) button.style.background = `center / cover url("${scenePreview(id)}")`;
+    return button;
+  }));
+}
+
+const size = (bytes) => (bytes >= 1073741824 ? `${(bytes / 1073741824).toFixed(2)} ГБ` : mb(bytes));
+const hours = (seconds) => {
+  const h = Math.floor(seconds / 3600);
+  const m = Math.round((seconds % 3600) / 60);
+  return h ? `${h} ч ${m} мин` : `${m} мин`;
+};
+
+function musicSize() {
+  const all = tracks.reduce((sum, t) => sum + storedSize(t), 0);
+  const here = tracks.filter((t) => onDevice.has(t.id));
+  const local = here.reduce((sum, t) => sum + storedSize(t), 0);
+  const length = tracks.reduce((sum, t) => sum + (t.duration || 0), 0);
+  const line = (label, value) => el('div', { className: 'stat' }, el('span', { textContent: label }), el('b', { textContent: value }));
+  return el('div', { className: 'stats' },
+    line('Всего треков', String(tracks.length)),
+    line('Вся музыка', size(all)),
+    line('Скачано на это устройство', `${size(local)} · ${here.length} шт.`),
+    line('Если слушать подряд', hours(length)));
+}
+
+function datesSwitch() {
+  const box = el('input', { type: 'checkbox', checked: datesInPlaylists() });
+  box.onchange = () => { localStorage.datesInPlaylists = box.checked ? 'on' : 'off'; };
+  return el('label', { className: 'switch' }, box, ' Показывать дату добавления и в плейлистах');
+}
+
+function settingsScreen() {
+  const now = tracks.reduce((sum, t) => sum + storedSize(t), 0);
+  const before = tracks.reduce((sum, t) => sum + (t.video ? storedSize(t) : t.size), 0); // у видео считаем только звук
+  const section = (title, ...children) => el('section', {}, el('h3', { textContent: title }), ...children.filter(Boolean));
+  const accountButton = pill(account ? 'Сменить или выйти' : 'Войти через Google', (e) => { e.stopPropagation(); openAccount(e.currentTarget); });
+  return [
+    el('header', { className: 'top' }, iconButton('back', 'Назад', () => go({ name: 'home' })), el('h1', { textContent: 'Настройки' })),
+    window.desktop && section('Аккаунт Google',
+      el('div', { className: 'sub', textContent: account || 'Вход не выполнен' }), accountButton),
+    section('Музыка', musicSize(), datesSwitch()),
+    section('Тема', themePicker()),
+    storageSection(),
+    section('Звук', normalizeSwitch(), bassSelect(),
+      el('div', { className: 'sub', textContent: 'Басс поднимает низкие частоты у всех треков. Усиление громкости выбирается в плеере.'
+        + (IOS ? ' На iPhone звук готовится перед включением трека, поэтому смена режима слышна через секунду.' : '') })),
+    section('Обложки', coverControls()),
+    section('Сжатие новых треков', ...qualityControls(),
+      el('div', { className: 'sub', textContent: before > now ? `Сжатие сэкономило ${size(before - now)}` : 'Новые треки сжимаются при добавлении' })),
+    isAndroidApp() && section('Приложение', updateButton(), pill(`Проверить обновление (сейчас ${APP_VERSION})`, () => checkUpdate(true))),
+  ];
+}
+
+function searchScreen() {
+  const input = el('input', { className: 'search', placeholder: 'Что хочешь послушать?', value: query });
+  const results = el('div');
+  const fill = () => {
+    const found = visibleIds();
+    results.replaceChildren(found.length ? trackList(found) : empty('Ничего не найдено'));
+  };
+  input.oninput = () => { query = input.value; fill(); };
+  fill();
+  return [el('header', { className: 'top' }, el('h1', { textContent: 'Поиск' })), input, results];
+}
+
+function playlistScreen(ids) {
+  const playlist = playlists.find((p) => p.id === view.id);
+  const isLiked = view.name === 'liked';
+  const name = isLiked ? 'Любимые треки' : playlist.name;
+  const total = ids.reduce((sum, id) => sum + (byId(id).duration || 0), 0);
+  const photo = coverEl(isLiked ? null : playlistImage(playlist), isLiked ? '♥' : '♪', isLiked ? 'liked' : 'editable');
+  if (!isLiked) { photo.title = 'Поставить своё фото'; photo.onclick = () => pickPhoto(playlist); }
+  const hero = el('div', { className: 'hero' },
+    photo,
+    el('div', {},
+      el('h1', { textContent: name }),
+      el('div', { className: 'sub', textContent: `Треков: ${ids.length} · ${Math.round(total / 60)} мин` })));
+  hero.style.setProperty('--hue', isLiked ? 255 : [...name].reduce((h, c) => (h + c.charCodeAt(0) * 7) % 360, 0));
+  return [
+    hero,
+    el('div', { className: 'bar' },
+      el('button', { className: 'big-play', title: 'Играть', onclick: () => startList(ids) }, icon('play')),
+      !isLiked && playlist.tracks.length > 1 && el('button', { className: 'pill', onclick: (e) => { e.stopPropagation(); sortPlaylist(playlist, e.currentTarget); } }, icon('shuffle'), 'Сортировать'),
+      !isLiked && pill(playlist.pinned ? 'Открепить' : 'Закрепить', () => togglePin(playlist), 'pin'),
+      !isLiked && pill('Из загруженных', () => select(playlist.id), 'check'),
+      addButton(),
+      offlineButton(ids),
+      !isLiked && pill('Своё фото', () => pickPhoto(playlist)),
+      !isLiked && playlist.image && pill('Убрать фото', () => removePhoto(playlist)),
+      !isLiked && pill('Переименовать', () => renamePlaylist(playlist)),
+      !isLiked && pill('Удалить плейлист', () => deletePlaylist(playlist))),
+    ids.length > 1 && playlistSearch(),
+    playlistTracks(ids, playlist),
+  ];
+}
+
+// Поиск внутри плейлиста: пока что-то введено, перетаскивать нельзя — видна только часть списка.
+let listQuery = '';
+const matches = (id, q) => {
+  const t = byId(id);
+  return `${t.title} ${t.artist}`.toLowerCase().includes(q);
+};
+
+function playlistTracks(ids, playlist) {
+  const holder = el('div', { className: 'playlist-tracks' });
+  const q = listQuery.trim().toLowerCase();
+  const found = q ? ids.filter((id) => matches(id, q)) : ids;
+  const list = trackList(found, { context: ids, dates: datesInPlaylists() });
+  holder.append(!ids.length ? empty('Здесь пока нет треков. Нажми «Из загруженных» или «Добавить».')
+    : !found.length ? empty('В этом плейлисте такого нет')
+    : playlist && !q ? movableTracks(list, playlist) : list);
+  return holder;
+}
+
+function playlistSearch() {
+  const input = el('input', { className: 'search small', type: 'search', placeholder: 'Поиск в плейлисте', value: listQuery });
+  input.oninput = () => {
+    listQuery = input.value;
+    const ids = visibleIds();
+    const playlist = view.name === 'playlist' ? playlists.find((p) => p.id === view.id) : null;
+    $('#main .playlist-tracks').replaceWith(playlistTracks(ids, playlist));
+  };
+  return input;
+}
+
+function render() {
+  const main = $('#main');
+  const scroll = main.scrollTop;
+  const ids = visibleIds();
+  let parts;
+  if (selecting) {
+    parts = [el('header', { className: 'top' }, el('h1', { textContent: 'Отметь треки' })),
+      ids.length ? trackList(ids) : empty('Все загруженные треки уже в этом плейлисте'), selectionBar()];
+  } else {
+    const screens = { queue: queueScreen, home: homeScreen, library: libraryScreen, settings: settingsScreen, search: searchScreen };
+    parts = (screens[view.name] || playlistScreen)(ids);
+  }
+  const typing = document.activeElement?.matches?.('#main input.search') ? document.activeElement : null;
+  main.replaceChildren(...parts.filter(Boolean));
+  main.scrollTop = scroll;
+  if (typing) {
+    const input = main.querySelector('input.search');
+    input?.focus();
+    input?.setSelectionRange(input.value.length, input.value.length);
+  }
+  renderSidebar();
+  renderPlayer();
+}
+
+function renderSidebar() {
+  const item = (name, sub, cover, active, open) => el('button', { className: 'pl' + (active ? ' active' : ''), onclick: open },
+    cover,
+    el('div', { className: 'meta' },
+      el('div', { className: 'title', textContent: name }),
+      el('div', { className: 'sub', textContent: sub })));
+  $('#playlist-list').replaceChildren(
+    item('Любимые треки', `Треков: ${liked().length}`, coverEl(null, '♥', 'small liked'), view.name === 'liked', () => go({ name: 'liked' })),
+    ...playlists.map((p) => movablePlaylist(item(p.name, `${p.pinned ? '📌 ' : ''}Плейлист · ${p.tracks.length}`, playlistCover(p),
+      view.id === p.id, () => go({ name: 'playlist', id: p.id })), p)));
+  document.querySelectorAll('[data-nav]').forEach((b) => b.classList.toggle('active', b.dataset.nav === view.name));
+}
+
+let shownIcon = '';
+function renderPlayer() {
+  const t = byId(current);
+  $('#player').classList.toggle('idle', !t);
+  // новый трек: обложка и название появляются плавно
+  const now = $('#player .now');
+  if (now.dataset.track !== (t?.id || '')) {
+    now.dataset.track = t?.id || '';
+    for (const node of [$('#now-cover'), $('#player .meta')]) node.animate([{ opacity: 0, transform: 'scale(.94)' }, { opacity: 1, transform: 'none' }], { duration: 320, easing: 'cubic-bezier(.2,.8,.2,1)' });
+  }
+  $('#now-title').textContent = t ? t.title : 'Ничего не играет';
+  $('#now-artist').textContent = t ? t.artist : '';
+  const url = coverUrl(t);
+  $('#now-cover').style.backgroundImage = url ? `url("${url}")` : '';
+  $('#now-cover').textContent = url ? '' : '♪';
+  setIcon($('#now-like'), t?.liked ? 'heartFull' : 'heart');
+  $('#now-like').classList.toggle('on', !!t?.liked);
+  setIcon($('#order'), { list: 'inOrder', reverse: 'reverse', shuffle: 'shuffle' }[order]);
+  $('#order').classList.toggle('on', order !== 'list');
+  $('#order').title = ORDERS.find(([id]) => id === order)[1];
+  setIcon($('#repeat'), repeatMode === 'one' ? 'repeatOne' : 'repeat');
+  $('#repeat').classList.toggle('on', repeatMode !== 'off');
+  $('#repeat').title = REPEATS.find(([id]) => id === repeatMode)[1];
+  setIcon($('#queue-button'), 'queue');
+  setIcon($('#sleep-button'), 'moon');
+  $('#sleep-button').classList.toggle('on', !!(sleepAt || sleepAfterTrack));
+  const name = audio.paused ? 'play' : 'pause';
+  if (name !== shownIcon) {
+    shownIcon = name;
+    $('#play').replaceChildren(icon(name));
+  }
+  updateMedia();
+  themeCover(t);
+}
+
+let enterTimer;
+function go(next, back = false) {
+  if (!back) rememberView(next);
+  listQuery = '';
+  const tabs = ['home', 'search', 'library'];
+  const from = tabs.indexOf(view.name), to = tabs.indexOf(next.name);
+  const side = from < 0 || to < 0 || from === to ? '' : to > from ? 'from-right' : 'from-left';
+  view = next;
+  selecting = null;
+  document.body.classList.remove('full-player');
+  render();
+  const main = $('#main');
+  main.scrollTop = 0;
+  // перезапускаем анимацию появления экрана
+  main.classList.remove('enter', 'from-right', 'from-left');
+  void main.offsetWidth;
+  main.classList.add('enter', ...(side ? [side] : []));
+  // убираем после показа, иначе экран будет «прыгать» при каждом обновлении
+  clearTimeout(enterTimer);
+  enterTimer = setTimeout(() => main.classList.remove('enter', 'from-right', 'from-left'), 450);
+}
+
+// ---------- действия ----------
+async function toggleLike(id) {
+  const t = byId(id);
+  if (!t) return;
+  t.liked = !t.liked;
+  await saveTrack(t);
+  render();
+}
+
+function ask(title, value = '', withInput = true) {
+  const dialog = $('#dialog');
+  const input = $('#dialog-input');
+  $('#dialog-title').textContent = title;
+  input.hidden = !withInput;
+  input.value = value;
+  dialog.returnValue = '';
+  dialog.showModal();
+  if (withInput) input.select();
+  return new Promise((ok) => {
+    dialog.onclose = () => ok(dialog.returnValue !== 'ok' ? null : withInput ? input.value.trim() : true);
+  });
+}
+// Enter в поле ввода означает «ОК», а не первую кнопку формы («Отмена»)
+$('#dialog-input').onkeydown = (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); $('#dialog').close('ok'); }
+};
+
+async function createPlaylist(...firstTracks) {
+  const name = await ask('Новый плейлист', `Мой плейлист №${playlists.length + 1}`);
+  if (!name) return;
+  const p = { id: crypto.randomUUID(), name, tracks: firstTracks, created: Date.now() };
+  await savePlaylist(p);
+  playlists.push(p);
+  go({ name: 'playlist', id: p.id });
+}
+
+async function renamePlaylist(p) {
+  const name = await ask('Название плейлиста', p.name);
+  if (!name) return;
+  p.name = name;
+  await savePlaylist(p);
+  render();
+}
+
+async function deletePlaylist(p) {
+  if (!await ask(`Удалить плейлист «${p.name}»? Треки останутся.`, '', false)) return;
+  await done(store('playlists', 'readwrite').delete(p.id));
+  markDeleted(p.id);
+  playlists = playlists.filter((x) => x !== p);
+  go({ name: 'home' });
+}
+
+async function deleteTrack(id) {
+  if (!await ask(`Удалить «${byId(id).title}» везде? После синхронизации он удалится с Диска и с других устройств.`, '', false)) return;
+  await done(store('tracks', 'readwrite').delete(id));
+  await done(store('files', 'readwrite').delete(id));
+  markDeleted(id);
+  for (const p of playlists.filter((x) => x.tracks.includes(id))) {
+    p.tracks = p.tracks.filter((x) => x !== id);
+    await savePlaylist(p);
+  }
+  tracks = tracks.filter((t) => t.id !== id);
+  onDevice.delete(id);
+  forgetTrack(id);
+  if (current === id) { audio.pause(); audio.removeAttribute('src'); current = null; stopMedia(); document.body.classList.remove('full-player'); }
+  render();
+}
+
+function trackMenu(id, anchor) {
+  const menu = $('#menu');
+  const option = (text, run) => el('button', { textContent: text, onclick: () => { menu.hidden = true; run(); } });
+  const open = view.name === 'playlist' ? playlists.find((p) => p.id === view.id) : null;
+  menu.replaceChildren(...[
+    option('Играть', () => play(id, visibleIds().includes(id) ? visibleIds() : [id])),
+    option('Играть следующим', () => addToQueue(id, true)),
+    option('Добавить в очередь', () => addToQueue(id)),
+    option(byId(id).liked ? 'Убрать из любимых' : 'В любимые', () => toggleLike(id)),
+    option('Все треки исполнителя', () => { query = byId(id).artist; go({ name: 'search' }); }),
+    ...playlists.filter((p) => !p.tracks.includes(id)).map((p) => option(`Добавить в «${p.name}»`, async () => {
+      p.tracks.push(id);
+      await savePlaylist(p);
+      render();
+      toast(`Добавлено в «${p.name}»`);
+    })),
+    option('＋ В новый плейлист', () => createPlaylist(id)),
+    open && option('Убрать из этого плейлиста', async () => {
+      open.tracks = open.tracks.filter((x) => x !== id);
+      await savePlaylist(open);
+      render();
+    }),
+    storageMode() !== 'local' && onDevice.has(id) && (!window.desktop || account) && option('Убрать с устройства (на Диске останется)', () => removeFromDevice([id])),
+    !onDevice.has(id) && option('Скачать на устройство', () => downloadForOffline([id])),
+    option(isAndroidApp() ? 'Отправить файлом' : 'Сохранить файлом', () => shareTrack(id)),
+    isAndroidApp() && option('Поставить на звонок или будильник…', () => setTimeout(() => ringtoneMenu(id, anchor))),
+    option(byId(id).cover ? 'Сменить обложку…' : 'Найти обложку…', () => pickCover(id)),
+    option('Удалить везде', () => deleteTrack(id)),
+  ].filter(Boolean));
+  menu.hidden = false;
+  const r = anchor.getBoundingClientRect();
+  menu.style.left = `${Math.max(8, anchor.mouse ? Math.min(r.left, innerWidth - menu.offsetWidth - 8) : r.right - menu.offsetWidth)}px`;
+  menu.style.top = `${Math.max(8, Math.min(r.bottom, innerHeight - menu.offsetHeight - 8))}px`;
+}
+
+let toastTimer;
+function toast(text) {
+  $('#toast').textContent = text;
+  $('#toast').hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('#toast').hidden = true; }, Math.max(3000, text.length * 90));
+}
+
+// ---------- события ----------
+document.querySelectorAll('[data-nav]').forEach((b) => {
+  b.onclick = (e) => {
+    if (b.dataset.nav !== 'create') return go({ name: b.dataset.nav });
+    e.stopPropagation();
+    openMenu([['♫  Новый плейлист', () => createPlaylist()], ['＋  Добавить треки', () => $('#file-input').click()]], b);
+  };
+});
+$('#new-playlist').onclick = () => createPlaylist();
+// на телефоне нажатие на играющий трек открывает плеер на весь экран
+$('#player .now').onclick = (e) => {
+  if (isPhone() && current && !e.target.closest('button')) document.body.classList.add('full-player');
+};
+$('#file-input').onchange = async (e) => { await addFiles(e.target.files); e.target.value = ''; };
+$('#play').onclick = toggle;
+$('#prev').onclick = () => step(-1);
+$('#next').onclick = () => step(1);
+$('#order').onclick = (e) => { e.stopPropagation(); chooseOrder(e.currentTarget); };
+$('#repeat').onclick = (e) => { e.stopPropagation(); chooseRepeat(e.currentTarget); };
+$('#queue-button').onclick = () => go({ name: 'queue' });
+$('#sleep-button').onclick = (e) => { e.stopPropagation(); sleepMenu(e.currentTarget); };
+$('#now-like').onclick = () => toggleLike(current);
+$('#seek').oninput = (e) => { if (audio.duration) audio.currentTime = e.target.value / 1000 * audio.duration; };
+$('#volume').oninput = (e) => { userVolume = e.target.value / 100; localStorage.volume = e.target.value; applyVolume(); };
+
+audio.onplay = audio.onpause = renderPlayer;
+audio.onended = () => trackEnded();
+audio.ontimeupdate = () => {
+  $('#time').textContent = fmt(audio.currentTime);
+  $('#duration').textContent = fmt(audio.duration);
+  const part = audio.duration ? audio.currentTime / audio.duration : 0;
+  $('#seek').value = part * 1000;
+  $('#mini-line').style.width = `${part * 100}%`;
+};
+audio.onseeked = audio.ondurationchange = () => updateMedia(true);
+
+if ('mediaSession' in navigator) {
+  navigator.mediaSession.setActionHandler('previoustrack', () => step(-1));
+  navigator.mediaSession.setActionHandler('nexttrack', () => step(1));
+  // клавиши на клавиатуре и панель Windows: продолжаем так же, как кнопкой в приложении
+  navigator.mediaSession.setActionHandler('play', () => resumePlayback());
+  navigator.mediaSession.setActionHandler('pause', () => audio.pause());
+}
+
+document.addEventListener('click', (e) => {
+  if (!$('#menu').contains(e.target)) $('#menu').hidden = true;
+});
+// правой кнопкой мимо трека и плейлиста — меню закрывается
+document.addEventListener('contextmenu', (e) => {
+  if (!e.defaultPrevented) $('#menu').hidden = true;
+});
+// правой кнопкой по тому, что играет внизу
+$('#player').addEventListener('contextmenu', (e) => {
+  if (!current || isAndroidApp() || e.target.closest('input, select')) return;
+  e.preventDefault();
+  trackMenu(current, atMouse(e));
+});
+document.addEventListener('keydown', (e) => {
+  if (e.code === 'Space' && !e.target.closest('input, button, dialog')) { e.preventDefault(); toggle(); }
+});
+
+const hasFiles = (e) => e.dataTransfer?.types.includes('Files');
+document.addEventListener('dragover', (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  document.body.classList.add('dragging');
+});
+document.addEventListener('dragleave', (e) => {
+  if (!e.relatedTarget) document.body.classList.remove('dragging');
+});
+document.addEventListener('drop', (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  document.body.classList.remove('dragging');
+  addFiles(e.dataTransfer.files);
+});
+
+(async () => {
+  $('#volume').value = localStorage.volume ?? 80;
+  userVolume = $('#volume').value / 100;
+  audio.volume = userVolume;
+  boostSelect();
+  try {
+    await openDb();
+    await load();
+    restoreSession();
+    render();
+    showAccountButton();
+    if (isAndroidApp()) checkUpdate();
+    if (window.desktop && sessionStorage.syncAfterSwitch) {
+      sessionStorage.syncAfterSwitch = '';
+      syncNow();
+    } else scheduleSync(1500);
+  } catch (e) {
+    console.error(e);
+    toast('Не удалось открыть хранилище браузера');
+  }
+})();
+
+if ('serviceWorker' in navigator && !window.desktop) navigator.serviceWorker.register('sw.js').catch(console.error);

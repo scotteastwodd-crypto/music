@@ -1,0 +1,148 @@
+'use strict';
+// Громкость: выравнивание треков между собой, усиление выше обычного и басс. Файлы не меняются.
+
+const TARGET_DB = -14; // «рекомендуемый» средний уровень
+// Пока трек ещё не измерен, считаем его типичным современным треком (они громкие),
+// чтобы после измерения громкость почти не менялась.
+const TYPICAL_LEVEL = { db: -9, peak: 1 };
+const BOOSTS = [[1, 'Обычная'], [1.8, 'Громко'], [3, 'Очень громко']];
+const BASSES = [[0, 'Выключен'], [3, '+3 дБ (чуть-чуть)'], [6, '+6 дБ (заметно)'], [9, '+9 дБ (мощно)']];
+let boost = Number(localStorage.boost || 1);
+let bass = Number(localStorage.bass || 0);
+let userVolume = 0.8;
+let graph = null; // Web Audio нужен, только когда громкость надо поднять выше 100% или включён басс
+
+const normalizing = () => localStorage.normalize !== 'off';
+
+// Средний уровень по блокам 0,4 с (тишину не считаем) и самый высокий пик.
+function measure(buffer) {
+  const size = Math.round(buffer.sampleRate * 0.4);
+  const channels = [...Array(buffer.numberOfChannels)].map((_, i) => buffer.getChannelData(i));
+  let sum = 0, blocks = 0, peak = 0;
+  for (let at = 0; at < buffer.length; at += size) {
+    const end = Math.min(at + size, buffer.length);
+    let power = 0;
+    for (const data of channels) {
+      for (let i = at; i < end; i++) {
+        const v = data[i];
+        power += v * v;
+        if (Math.abs(v) > peak) peak = Math.abs(v);
+      }
+    }
+    power /= (end - at) * channels.length;
+    if (power > 1e-5) { sum += power; blocks++; }
+  }
+  return { db: blocks ? 10 * Math.log10(sum / blocks) : TARGET_DB, peak: peak || 1 };
+}
+
+// Во сколько раз изменить громкость трека, чтобы он звучал как остальные.
+function levelGain({ db, peak }) {
+  const wanted = 10 ** ((TARGET_DB - db) / 20);
+  // тихие треки поднимаем не выше, чем позволяет самый громкий момент
+  return Math.max(0.2, Math.min(wanted, Math.max(1, 1 / peak), 3));
+}
+
+function applyVolume() {
+  // на iPhone обработка вшивается в звук заранее (ios.js)
+  if (IOS) return iosApplyVolume();
+  const track = byId(current);
+  const level = normalizing() ? levelGain(track?.level || TYPICAL_LEVEL) : 1;
+  // поднятый басс добавляет громкости: немного убавляем общий уровень, чтобы не упираться в ограничитель
+  const total = level * boost * 10 ** (-bass * 0.35 / 20);
+  if (!graph && (total > 1.001 || bass > 0)) buildGraph();
+  if (!graph) {
+    audio.volume = Math.min(1, userVolume * total);
+    return;
+  }
+  audio.volume = 1;
+  const { context, gain, low } = graph;
+  // меняем плавно: резкий скачок слышен как щелчок
+  gain.gain.setTargetAtTime(userVolume * total, context.currentTime, 0.12);
+  low.gain.setTargetAtTime(bass, context.currentTime, 0.12);
+  if (!audio.paused) context.resume();
+}
+
+function buildGraph() {
+  const context = new AudioContext();
+  const gain = context.createGain();
+  // басс: поднимаем всё, что ниже ~110 Гц
+  const low = context.createBiquadFilter();
+  low.type = 'lowshelf';
+  low.frequency.value = 110;
+  low.gain.value = bass;
+  // ограничитель не даёт усиленному звуку превратиться в треск
+  const limiter = context.createDynamicsCompressor();
+  limiter.threshold.value = -2;
+  limiter.knee.value = 4;
+  limiter.ratio.value = 20;
+  limiter.attack.value = 0.004;
+  limiter.release.value = 0.25;
+  context.createMediaElementSource(audio).connect(gain).connect(low).connect(limiter).connect(context.destination);
+  // после звонка или чужого видео система может приостановить звук: просыпаемся вместе с плеером
+  context.onstatechange = () => { if (context.state !== 'running' && !audio.paused) context.resume().catch(() => {}); };
+  graph = { context, gain, low };
+}
+
+// Уровень громкости трека: считаем один раз и запоминаем (он синхронизируется на другие устройства).
+async function measureTrack(id, file) {
+  const track = byId(id);
+  if (!track || track.level || !normalizing() || IOS) return;
+  try {
+    file = file || await done(store('files').get(id));
+    if (!file) return;
+    const pcm = await new OfflineAudioContext(2, 1, 22050).decodeAudioData(await file.arrayBuffer());
+    track.level = measure(pcm);
+    if (byId(id) !== track) return; // пока считали, трек удалили
+    await done(store('tracks', 'readwrite').put(track)); // без отметки «изменён»: это не правка пользователя
+    if (current === id) applyVolume();
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+// Измеряем заранее, чтобы громкость не менялась в начале трека:
+// пока музыка играет — только следующий трек, на паузе — понемногу всё остальное.
+let measuring = false;
+async function measureAhead() {
+  if (measuring || !normalizing() || !db) return;
+  const next = plan[position + 1];
+  const candidates = audio.paused ? tracks.filter((t) => !t.level && onDevice.has(t.id)).map((t) => t.id) : [next];
+  const id = candidates.find((x) => x && byId(x) && !byId(x).level && onDevice.has(x));
+  if (!id) return;
+  measuring = true;
+  try { await measureTrack(id); } finally { measuring = false; }
+}
+setInterval(() => { if (!document.hidden || !audio.paused) measureAhead(); }, 4000);
+
+function boostSelect() {
+  const select = $('#boost');
+  select.replaceChildren(...BOOSTS.map(([value, text]) => el('option', { value, textContent: `🔊 ${text}` })));
+  select.value = boost;
+  select.onchange = () => {
+    boost = Number(select.value);
+    localStorage.boost = boost;
+    applyVolume();
+    if (boost > 1) toast('Долгое громкое прослушивание вредит слуху и динамикам');
+  };
+}
+
+function bassSelect() {
+  const select = el('select', { className: 'pill', title: 'Басс' },
+    ...BASSES.map(([value, text]) => el('option', { value, textContent: `Басс: ${text}` })));
+  select.value = bass;
+  select.onchange = () => {
+    bass = Number(select.value);
+    localStorage.bass = bass;
+    applyVolume();
+  };
+  return select;
+}
+
+function normalizeSwitch() {
+  const box = el('input', { type: 'checkbox', checked: normalizing() });
+  box.onchange = () => {
+    localStorage.normalize = box.checked ? 'on' : 'off';
+    applyVolume();
+  };
+  return el('label', { className: 'switch' }, box, ' Выравнивать громкость (рекомендуется)');
+}
