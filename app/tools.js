@@ -289,7 +289,7 @@ async function sharePlaylist(p, ids) {
     }
     if (!list.length) return toast('Файлов треков нет ни здесь, ни на Диске');
     const meta = { app: 'MyMusic', kind: 'playlist', version: 1, id: p?.id || 'liked-' + crypto.randomUUID(), name, tracks: list };
-    if (p?.image) { meta.image = 'photo.jpg'; meta.imageType = p.image.type; entries.push({ name: 'photo.jpg', blob: p.image }); }
+    if (typeof p?.image === 'string') meta.imageData = p.image; // своё фото плейлиста (картинка внутри ссылки)
     entries.unshift({ name: 'playlist.json', blob: new Blob([JSON.stringify(meta)], { type: 'application/json' }) });
     const zip = await makeZip(entries);
     if (zip.size > 1.9 * 1024 ** 3) return toast('Плейлист больше 2 ГБ — столько не пропустит Telegram. Раздели его на два.');
@@ -324,6 +324,7 @@ async function importPlaylist(file) {
     return toast(`«${file.name}» — не плейлист из MyMusic`);
   }
   if (meta?.app !== 'MyMusic' || !Array.isArray(meta.tracks)) return toast(`«${file.name}» — не плейлист из MyMusic`);
+  if (meta.kind === 'backup') return importBackup(zip, meta);
   const same = (a, b) => a.title?.toLowerCase() === b.title?.toLowerCase() && a.artist?.toLowerCase() === b.artist?.toLowerCase() && Math.abs((a.duration || 0) - (b.duration || 0)) < 2;
   const ids = [];
   let added = 0, had = 0;
@@ -354,8 +355,7 @@ async function importPlaylist(file) {
     p.tracks.push(...ids.filter((id) => !p.tracks.includes(id)));
   } else {
     p = { id: meta.id || crypto.randomUUID(), name: meta.name || 'Плейлист', tracks: [...new Set(ids)], created: Date.now() };
-    const photo = meta.image && zip.get(meta.image);
-    if (photo) p.image = new Blob([photo], { type: meta.imageType || 'image/jpeg' });
+    if (typeof meta.imageData === 'string' && meta.imageData.startsWith('data:image/')) p.image = meta.imageData;
     playlists.push(p);
   }
   await savePlaylist(p);

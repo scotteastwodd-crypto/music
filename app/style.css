@@ -363,3 +363,33 @@ html.ios * { -webkit-touch-callout: none; -webkit-tap-highlight-color: transpare
 html.ios :is(input, select, textarea) { font-size: max(16px, 1em); }
 .ringtone-steps { margin: 8px 0 4px; padding-left: 20px; display: grid; gap: 6px; line-height: 1.4; color: var(--muted); white-space: normal; }
 .ringtone-steps b { color: #fff; }
+
+/* «Часто слушаю» и «Недавно играли» */
+.cover.top { background: linear-gradient(135deg, #f59e0b, #b45309); color: #fff; }
+.cover.recent { background: linear-gradient(135deg, #14b8a6, #0f766e); color: #fff; }
+.track .plays { color: var(--muted); font-size: 12px; margin-left: 6px; }
+
+/* «Добавить в плейлист» */
+#menu button.has-sub { display: flex; align-items: center; gap: 10px; }
+#menu button.has-sub svg { width: 16px; height: 16px; flex: none; }
+#menu button.has-sub .arrow { margin-left: auto; color: var(--muted); font-size: 18px; line-height: 1; }
+#pl-popup { position: fixed; z-index: 11; width: 260px; max-height: min(420px, 70vh); display: flex; background: var(--card); border-radius: 10px; padding: 6px; box-shadow: 0 12px 40px #000c; animation: rise .18s var(--ease); }
+html:not([data-theme="classic"]) #pl-popup { background: #1b1b24f2; }
+.picker { display: flex; flex-direction: column; gap: 2px; min-height: 0; width: 100%; }
+.picker-search { margin: 2px 2px 4px; padding: 9px 12px; border-radius: 6px; border: 0; background: #ffffff14; color: inherit; font: inherit; outline: none; }
+.picker-search:focus { background: #ffffff22; }
+.picker hr { width: 100%; border: 0; border-top: 1px solid #ffffff1a; margin: 4px 0; }
+.picker-list { overflow-y: auto; min-height: 0; display: flex; flex-direction: column; gap: 2px; }
+.picker-item { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 6px 8px; border-radius: 6px; }
+.picker-item:hover { background: var(--hover); }
+.picker-item .cover.small { width: 32px; height: 32px; flex: none; font-size: 14px; }
+.picker-item .name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.picker-item .check { color: var(--accent); font-weight: 700; }
+.picker-item.create .plus { width: 32px; height: 32px; flex: none; display: grid; place-items: center; font-size: 18px; border-radius: 4px; background: #ffffff14; }
+.picker-sheet .picker { max-height: 60vh; }
+.picker-sheet .picker-item { padding: 9px 8px; font-size: 16px; }
+.picker-sheet .picker-item .cover.small { width: 44px; height: 44px; }
+.picker-sheet .picker-item.create .plus { width: 44px; height: 44px; }
+
+.dupes { max-height: 45vh; overflow-y: auto; display: grid; gap: 8px; margin: 4px 0 10px; }
+.dupe .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

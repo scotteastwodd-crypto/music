@@ -68,7 +68,7 @@ function rememberView(next) {
 window.handleBack = () => {
   const dialog = document.querySelector('dialog[open]');
   if (dialog) { dialog.close(); return true; }
-  if (!$('#menu').hidden) { $('#menu').hidden = true; return true; }
+  if (!$('#menu').hidden) { $('#menu').hidden = true; closePlaylistPopup(); return true; }
   if (document.body.classList.contains('full-player')) { closePlayer(); return true; }
   if (selecting) { stopSelecting(); return true; }
   while (viewHistory.length) {
