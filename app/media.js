@@ -66,6 +66,9 @@ function stopMedia() {
 }
 
 window.desktop?.onMediaAction?.((name) => window.onMediaAction(name));
+// Fn+F6/F7/F8 на ПК (простые F6–F8 можно выключить в настройках)
+const fKeys = () => localStorage.fKeys !== '0';
+window.desktop?.hotkeys?.(fKeys());
 
 // Продолжить с паузы. После звонка или чужого видео система могла выгрузить файл из плеера
 // или приостановить звук: тогда открываем трек заново с того же места.
@@ -89,6 +92,7 @@ async function resumePlayback() {
 window.onMediaAction = (name, value) => {
   if (name === 'play') resumePlayback();
   if (name === 'pause') audio.pause();
+  if (name === 'toggle') { if (notLoaded() || audio.paused) resumePlayback(); else audio.pause(); }
   if (name === 'next') step(1);
   if (name === 'prev') step(-1);
   if (name === 'seek') audio.currentTime = value / 1000;
