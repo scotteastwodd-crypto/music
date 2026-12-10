@@ -350,3 +350,8 @@ section > .sub, .cover-tools .sub, .stats + .switch { white-space: normal; overf
 .google-why p, .google-why ul { margin: 8px 0 0; color: var(--muted); line-height: 1.45; white-space: normal; }
 .google-why ul { padding-left: 18px; display: grid; gap: 5px; }
 .google-why b { color: var(--text, #fff); }
+
+.ios-hint { margin: 0 16px 14px; padding: 14px 16px; border-radius: 14px; background: var(--card); display: grid; gap: 8px; }
+.ios-hint ol { margin: 0; padding-left: 20px; display: grid; gap: 4px; line-height: 1.4; }
+.ios-hint .sub { white-space: normal; }
+.ios-hint .pill { justify-self: start; }

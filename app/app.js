@@ -563,6 +563,7 @@ function homeScreen(ids) {
   const update = updateButton();
   return [
     el('header', { className: 'top' }, avatar(), el('h1', { textContent: greeting() })),
+    iosInstallHint(),
     update,
     window.desktop && !account && el('button', { className: 'google-login', textContent: 'Войти через Google', onclick: (e) => { e.stopPropagation(); openAccount(e.currentTarget); } }),
     el('div', { className: 'cards' },

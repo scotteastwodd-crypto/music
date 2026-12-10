@@ -300,3 +300,18 @@ setInterval(async () => {
     preparing = false;
   }
 }, 5000);
+
+// ---------- подсказка «поставь на экран Домой» ----------
+// Пока сайт открыт во вкладке Safari, iPhone может со временем стереть музыку. С иконки — не стирает.
+function iosInstallHint() {
+  if (!IOS || navigator.standalone || localStorage.iosHintClosed) return null;
+  const box = el('div', { className: 'ios-hint' },
+    el('b', { textContent: 'Поставь приложение на экран «Домой»' }),
+    el('ol', {},
+      el('li', { textContent: 'Нажми внизу Safari кнопку «Поделиться» (квадрат со стрелкой вверх).' }),
+      el('li', { textContent: 'Выбери «На экран Домой» → «Добавить».' }),
+      el('li', { textContent: 'Дальше открывай музыку с этой иконки.' })),
+    el('div', { className: 'sub', textContent: 'Так музыка не сотрётся, работает без интернета и играет при заблокированном экране. Не открывай в режиме «Частный доступ».' }));
+  box.append(el('button', { className: 'pill', textContent: 'Понятно', onclick: () => { localStorage.iosHintClosed = '1'; box.remove(); } }));
+  return box;
+}

@@ -1,5 +1,5 @@
 'use strict';
-// Сжатие в Opus средствами браузера (WebCodecs) и упаковка в файл Ogg.
+// Сжатие средствами браузера (WebCodecs): Opus в файле Ogg, а где Opus нет (iPhone) — AAC в файле m4a.
 
 const CRC = new Uint32Array(256).map((_, i) => {
   let r = i << 24;
@@ -51,42 +51,12 @@ async function toOpus(file, kbps) {
   const level = measure(pcm); // громкость трека: для выравнивания, чтобы не измерять потом
 
   const config = { codec: 'opus', sampleRate: 48000, numberOfChannels: channels, bitrate: kbps * 1000 };
-  if (!(await AudioEncoder.isConfigSupported(config)).supported) return null;
-
-  const packets = [];
-  let head = null;
-  let failure = null;
-  const encoder = new AudioEncoder({
-    output: (chunk, meta) => {
-      const description = meta?.decoderConfig?.description;
-      if (description && !head) head = new Uint8Array(description.slice(0));
-      const data = new Uint8Array(chunk.byteLength);
-      chunk.copyTo(data);
-      packets.push({ data, samples: Math.round((chunk.duration || 20000) * 0.048) });
-    },
-    error: (e) => { failure = e; },
-  });
-  encoder.configure(config);
+  // Opus умеют не все браузеры (например, Safari на iPhone) — тогда сжимаем в AAC, родной формат Apple
+  if (localStorage.forceAac === 'on' || !(await AudioEncoder.isConfigSupported(config)).supported) return toAac(pcm, kbps, level);
 
   // в конец добавляем немного тишины, чтобы задержка кодировщика не срезала хвост трека
-  const total = pcm.length + 4800;
-  for (let at = 0; at < total; at += 4800) {
-    const frames = Math.min(4800, total - at);
-    const data = new Float32Array(frames * channels);
-    for (let c = 0; c < channels; c++) data.set(pcm.getChannelData(c).subarray(at, at + frames), c * frames);
-    const chunk = new AudioData({
-      format: 'f32-planar', sampleRate: 48000, numberOfChannels: channels,
-      numberOfFrames: frames, timestamp: Math.round(at / 0.048), data,
-    });
-    encoder.encode(chunk);
-    chunk.close();
-    // без пауз через setTimeout: в свёрнутой вкладке браузер растягивает их до секунды
-    if (failure) throw failure;
-  }
-  await encoder.flush();
-  encoder.close();
-  if (failure) throw failure;
-
+  const { packets, description } = await encodePcm(pcm, config, 4800);
+  let head = description;
   head = head || opusHead(channels);
   const preSkip = head[10] | (head[11] << 8);
   const end = preSkip + pcm.length;
@@ -103,6 +73,100 @@ async function toOpus(file, kbps) {
     pages.push(oggPage(group.map((p) => p.data), last ? Math.min(granule, end) : granule, serial, pages.length, last ? 4 : 0));
   }
   return Object.assign(new Blob(pages, { type: 'audio/ogg' }), { level });
+}
+
+// Прогоняет звук через кодировщик браузера; tail — сколько тишины добавить в конце.
+async function encodePcm(pcm, config, tail) {
+  const channels = pcm.numberOfChannels;
+  const packets = [];
+  let description = null;
+  let failure = null;
+  const encoder = new AudioEncoder({
+    output: (chunk, meta) => {
+      const extra = meta?.decoderConfig?.description;
+      if (extra && !description) description = new Uint8Array(extra.slice ? extra.slice(0) : extra.buffer.slice(0));
+      const data = new Uint8Array(chunk.byteLength);
+      chunk.copyTo(data);
+      packets.push({ data, samples: Math.round((chunk.duration || 20000) * 0.048) });
+    },
+    error: (e) => { failure = e; },
+  });
+  encoder.configure(config);
+  const total = pcm.length + tail;
+  for (let at = 0; at < total; at += 4800) {
+    const frames = Math.min(4800, total - at);
+    const data = new Float32Array(frames * channels);
+    for (let c = 0; c < channels; c++) data.set(pcm.getChannelData(c).subarray(at, Math.min(at + frames, pcm.length)), c * frames);
+    const chunk = new AudioData({
+      format: 'f32-planar', sampleRate: 48000, numberOfChannels: channels,
+      numberOfFrames: frames, timestamp: Math.round(at / 0.048), data,
+    });
+    encoder.encode(chunk);
+    chunk.close();
+    // без пауз через setTimeout: в свёрнутой вкладке браузер растягивает их до секунды
+    if (failure) throw failure;
+  }
+  await encoder.flush();
+  encoder.close();
+  if (failure) throw failure;
+  return { packets, description };
+}
+
+// ---------- AAC в файле m4a ----------
+async function toAac(pcm, kbps, level) {
+  const channels = pcm.numberOfChannels;
+  const config = { codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: channels, bitrate: Math.max(96, kbps) * 1000, aac: { format: 'aac' } };
+  if (!(await AudioEncoder.isConfigSupported(config)).supported) return null;
+  const { packets, description } = await encodePcm(pcm, config, 2048);
+  // настройки звука для проигрывателя (AudioSpecificConfig): AAC-LC, 48 кГц, число каналов
+  const asc = description?.length ? description : Uint8Array.of(0x11, 0x80 | (channels << 3));
+  return Object.assign(new Blob([mp4Audio(packets.map((p) => p.data), asc, channels, pcm.length)], { type: 'audio/mp4' }), { level });
+}
+
+// Минимальный файл MP4 со звуком: описание (moov) в начале, чтобы перемотка работала сразу.
+function mp4Audio(frames, asc, channels, length) {
+  const u8 = (...b) => Uint8Array.from(b);
+  const u16 = (n) => u8(n >> 8 & 255, n & 255);
+  const u32 = (n) => u8(n >>> 24 & 255, n >>> 16 & 255, n >>> 8 & 255, n & 255);
+  const join = (parts) => {
+    const out = new Uint8Array(parts.reduce((s, p) => s + p.length, 0));
+    let o = 0;
+    for (const p of parts) { out.set(p, o); o += p.length; }
+    return out;
+  };
+  const box = (type, ...parts) => {
+    const body = join(parts);
+    return join([u32(body.length + 8), new TextEncoder().encode(type), body]);
+  };
+  const full = (type, version, flags, ...parts) => box(type, u8(version, flags >> 16 & 255, flags >> 8 & 255, flags & 255), ...parts);
+  const zeros = (n) => new Uint8Array(n);
+  const matrix = join([u32(0x10000), u32(0), u32(0), u32(0), u32(0x10000), u32(0), u32(0), u32(0), u32(0x40000000)]);
+  const rate = 48000;
+  const total = frames.length * 1024;
+  const seconds = length / rate;
+  const descriptor = (tag, ...parts) => { const body = join(parts); return join([u8(tag, body.length), body]); };
+  const esds = full('esds', 0, 0, descriptor(3, u16(1), u8(0),
+    descriptor(4, u8(0x40, 0x15), u8(0, 0, 0), u32(0), u32(0), descriptor(5, asc)),
+    descriptor(6, u8(2))));
+  const stsd = full('stsd', 0, 0, u32(1), box('mp4a', zeros(6), u16(1), zeros(8), u16(channels), u16(16), zeros(4), u32(rate * 65536), esds));
+  const build = (offset) => {
+    const stbl = box('stbl', stsd,
+      full('stts', 0, 0, u32(1), u32(frames.length), u32(1024)),
+      full('stsc', 0, 0, u32(1), u32(1), u32(frames.length), u32(1)),
+      full('stsz', 0, 0, u32(0), u32(frames.length), ...frames.map((f) => u32(f.length))),
+      full('stco', 0, 0, u32(1), u32(offset)));
+    const minf = box('minf', full('smhd', 0, 0, zeros(4)), box('dinf', full('dref', 0, 0, u32(1), full('url ', 0, 1))), stbl);
+    const mdia = box('mdia',
+      full('mdhd', 0, 0, u32(0), u32(0), u32(rate), u32(total), u16(0x55c4), u16(0)),
+      full('hdlr', 0, 0, u32(0), new TextEncoder().encode('soun'), zeros(12), u8(0)), minf);
+    const ms = Math.round(seconds * 1000);
+    const trak = box('trak', full('tkhd', 0, 3, u32(0), u32(0), u32(1), u32(0), u32(ms), zeros(8), u16(0), u16(0), u16(0x100), u16(0), matrix, u32(0), u32(0)), mdia);
+    return box('moov', full('mvhd', 0, 0, u32(0), u32(0), u32(1000), u32(ms), u32(0x10000), u16(0x100), zeros(10), matrix, zeros(24), u32(2)), trak);
+  };
+  const ftyp = box('ftyp', new TextEncoder().encode('M4A '), u32(0), new TextEncoder().encode('M4A mp42isom'));
+  const size = build(0).length;
+  const moov = build(ftyp.length + size + 8);
+  return join([ftyp, moov, u32(frames.reduce((s, f) => s + f.length, 0) + 8), new TextEncoder().encode('mdat'), ...frames]);
 }
 
 async function toStereo(pcm) {

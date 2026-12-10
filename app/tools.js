@@ -23,7 +23,7 @@ async function trackFile(id) {
 function fileNameFor(t, file) {
   const type = file.type || '';
   const original = (t.fileName || '').match(/\.(\w+)$/)?.[1]?.toLowerCase();
-  const ext = type.includes('ogg') ? 'ogg' : original && !['mp4', 'm4v', 'mov', 'webm'].includes(original) ? original : 'mp3';
+  const ext = type.includes('ogg') ? 'ogg' : type.includes('mp4') ? 'm4a' : original && !['mp4', 'm4v', 'mov', 'webm'].includes(original) ? original : 'mp3';
   const base = `${t.artist} - ${t.title}`.replace(/[\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
   return `${base || 'Трек'}.${ext}`;
 }
