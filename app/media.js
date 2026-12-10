@@ -41,11 +41,12 @@ async function sendMedia(force) {
 
 // программа для Windows: кнопки на панели задач и миниплеер в углу экрана
 const overlayCorner = () => localStorage.overlay || 'top-left';
+const overlaySeconds = () => Number(localStorage.overlayTime) || 6;
 function updateTaskbar() {
   const track = byId(current);
   if (!track) return;
   const state = {
-    id: track.id, title: track.title, artist: track.artist, playing: !audio.paused, corner: overlayCorner(),
+    id: track.id, title: track.title, artist: track.artist, playing: !audio.paused, corner: overlayCorner(), showFor: overlaySeconds(),
   };
   const key = JSON.stringify(state);
   if (key === mediaKey) return;

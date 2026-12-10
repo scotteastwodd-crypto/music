@@ -883,7 +883,11 @@ function overlayControls() {
     .map(([value, text]) => el('option', { value, textContent: `Миниплеер: ${text}` })));
   select.value = overlayCorner();
   select.onchange = () => { localStorage.overlay = select.value; mediaKey = ''; updateMedia(true); };
-  return el('div', {}, select, el('div', { className: 'sub', textContent: 'Когда окно программы свёрнуто или за другими окнами, при смене трека и паузе в углу экрана на 3 секунды появляется плашка с кнопками. Наведи мышь — не исчезнет.' }));
+  const time = el('select', { className: 'pill' }, ...[[3, '3 секунды'], [6, '6 секунд'], [10, '10 секунд']]
+    .map(([value, text]) => el('option', { value, textContent: `Показывать: ${text}` })));
+  time.value = String(overlaySeconds());
+  time.onchange = () => { localStorage.overlayTime = time.value; mediaKey = ''; updateMedia(true); };
+  return el('div', {}, el('div', { className: 'row-pills' }, select, time), el('div', { className: 'sub', textContent: 'Когда окно программы свёрнуто или за другими окнами, при смене трека и паузе в углу экрана появляется плашка с кнопками — поверх всех окон и игр (в оконном или «безрамочном» режиме игры). Наведи мышь — не исчезнет.' }));
 }
 
 

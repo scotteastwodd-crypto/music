@@ -438,3 +438,5 @@ html:not([data-theme="classic"]) #pl-popup { background: #1b1b24f2; }
 /* длинные списки: браузер не рисует строки, которых не видно */
 .tracks .row { content-visibility: auto; contain-intrinsic-size: auto 64px; }
 .list-more { height: 1px; }
+
+.row-pills { display: flex; flex-wrap: wrap; gap: 8px; }
