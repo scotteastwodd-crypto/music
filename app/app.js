@@ -281,9 +281,10 @@ async function play(id, list, back = false, { at = 0 } = {}) {
   saveSession();
   if ('mediaSession' in navigator) {
     const art = coverUrl(track);
-    navigator.mediaSession.metadata = new MediaMetadata({
-      title: track.title, artist: track.artist, artwork: art ? [{ src: art }] : [],
-    });
+    const show = (src) => { navigator.mediaSession.metadata = new MediaMetadata({ title: track.title, artist: track.artist, artwork: src ? [{ src, sizes: '512x512', type: track.cover?.type || 'image/jpeg' }] : [] }); };
+    show(art);
+    // экран блокировки iPhone не всегда видит картинки из памяти страницы — даём её «внутри ссылки»
+    if (IOS && track.cover) blobToBase64(track.cover).then((data) => { if (current === track.id) show(`data:${track.cover.type || 'image/jpeg'};base64,${data}`); }).catch(() => {});
   }
   render();
 }

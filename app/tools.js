@@ -53,7 +53,9 @@ async function shareTrack(id) {
       return;
     }
     // iPhone и Android в браузере: системное окно «Поделиться» (Telegram, AirDrop, «Сохранить в Файлы»…)
-    const shared = new File([file], name, { type: mimeFor(name, file) });
+    let shared = new File([file], name, { type: mimeFor(name, file) });
+    // .ogg у получателей с iPhone может не открыться — перегоняем в m4a, если телефон это умеет
+    if (IOS && name.endsWith('.ogg')) shared = await toM4aForShare(shared) || shared;
     if (!window.desktop && navigator.canShare?.({ files: [shared] })) return shareDialog(t, shared);
     // на компьютере — обычное окно «Сохранить как»
     const url = URL.createObjectURL(file);
@@ -129,3 +131,15 @@ function shareDialog(t, file) {
   dialog.showModal();
 }
 const canShareFiles = () => !window.desktop && !!navigator.canShare?.({ files: [new File(['x'], 'x.ogg', { type: 'audio/ogg' })] });
+
+async function toM4aForShare(file) {
+  try {
+    toast('Готовлю файл…');
+    const pcm = await new OfflineAudioContext(2, 1, 48000).decodeAudioData(await (await playableFile(file)).arrayBuffer());
+    const m4a = await toAac(pcm, 160, null);
+    return m4a && new File([m4a], file.name.replace(/.ogg$/, '.m4a'), { type: 'audio/mp4' });
+  } catch (e) {
+    console.warn('Не перегнали в m4a, отправляю как есть', e);
+    return null;
+  }
+}

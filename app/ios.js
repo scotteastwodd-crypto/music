@@ -222,7 +222,8 @@ async function renderSound(track, file) {
 
   const out = toWav(await processPcm(pcm, total));
   rendered.set(key, out);
-  while (rendered.size > 3) rendered.delete(rendered.keys().next().value); // держим в памяти не больше трёх
+  // держим в памяти: играющий, два следующих и предыдущий
+  while (rendered.size > 4) rendered.delete(rendered.keys().next().value);
   renderedKey = key;
   return out;
 }
@@ -300,12 +301,15 @@ function iosApplyVolume() {
   }, 400);
 }
 
-// Пока играет трек, готовим следующий, чтобы переход был без паузы.
+// Пока играет трек, заранее готовим два следующих и предыдущий:
+// тогда «вперёд» и «назад» с заблокированного экрана срабатывают сразу.
 let preparing = false;
+const upcoming = () => [...new Set([userQueue[0], userQueue[1], plan[position + 1], plan[position + 2], played[played.length - 1]])]
+  .map(byId).filter((t) => t && t.id !== current && onDevice.has(t.id) && (t.duration || 0) <= LONG_TRACK);
 setInterval(async () => {
   if (!IOS || preparing || audio.paused || !db) return;
-  const next = byId(userQueue[0] || plan[position + 1]);
-  if (!next || rendered.has(soundKey(next).key) || !onDevice.has(next.id)) return;
+  const next = upcoming().find((t) => !rendered.has(soundKey(t).key));
+  if (!next) return;
   preparing = true;
   try {
     const file = await done(store('files').get(next.id));
@@ -317,7 +321,7 @@ setInterval(async () => {
   } finally {
     preparing = false;
   }
-}, 5000);
+}, 3000);
 
 // ---------- подсказка «поставь на экран Домой» ----------
 // Пока сайт открыт во вкладке Safari, iPhone может со временем стереть музыку. С иконки — не стирает.
@@ -329,7 +333,8 @@ function iosInstallHint() {
       el('li', { textContent: 'Нажми внизу Safari кнопку «Поделиться» (квадрат со стрелкой вверх).' }),
       el('li', { textContent: 'Выбери «На экран Домой» → «Добавить».' }),
       el('li', { textContent: 'Дальше открывай музыку с этой иконки.' })),
-    el('div', { className: 'sub', textContent: 'Так музыка не сотрётся, работает без интернета и играет при заблокированном экране. Не открывай в режиме «Частный доступ».' }));
+    el('div', { className: 'sub', textContent: 'Так музыка не сотрётся, работает без интернета и играет при заблокированном экране. Не открывай в режиме «Частный доступ».' }),
+    el('div', { className: 'sub', textContent: 'Важно: если удалить иконку, iPhone удалит и музыку из приложения. Чтобы её не потерять, войди через Google — копия будет на твоём Диске.' }));
   box.append(el('button', { className: 'pill', textContent: 'Понятно', onclick: () => { localStorage.iosHintClosed = '1'; box.remove(); } }));
   return box;
 }
