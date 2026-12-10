@@ -32,7 +32,20 @@ let selecting = null; // выбор нескольких треков: { target:
 const isPhone = () => matchMedia('(max-width: 760px)').matches;
 const covers = new Map();
 
-const byId = (id) => tracks.find((t) => t.id === id);
+let byIdFor = null, byIdLen = -1, byIdMap = new Map();
+const byId = (id) => {
+  if (byIdFor !== tracks || byIdLen !== tracks.length) {
+    byIdMap = new Map(tracks.map((t) => [t.id, t]));
+    byIdFor = tracks;
+    byIdLen = tracks.length;
+  }
+  const t = byIdMap.get(id);
+  if (t && t.id === id) return t;
+  // запасной путь: трек заменили на месте
+  const found = tracks.find((x) => x.id === id);
+  if (found) byIdMap.set(id, found);
+  return found;
+};
 const liked = () => tracks.filter((t) => t.liked);
 
 function coverUrl(t) {
@@ -383,8 +396,36 @@ const addedAt = (t) => {
 const datesInPlaylists = () => localStorage.datesInPlaylists === 'on';
 
 // context — список, из которого играть (при поиске внутри плейлиста — весь плейлист)
-function trackList(ids, { context = ids, dates = false, plays = false } = {}) {
-  return el('div', { className: 'tracks' }, ...ids.map((id, i) => {
+let listShown = { key: '', count: 0 };
+const LIST_STEP = 120;
+const listKey = () => `${view.name}|${view.id || ''}|${typeof query === 'string' ? query : ''}`;
+function showWholeList() { listShown = { key: listKey(), count: Infinity }; }
+
+function trackList(ids, options = {}) {
+  const key = listKey();
+  if (listShown.key !== key) listShown = { key, count: 0 };
+  const first = Math.min(ids.length, Math.max(listShown.count, LIST_STEP));
+  listShown.count = first;
+  const box = el('div', { className: 'tracks' }, ...ids.slice(0, first).map((id, i) => trackRow(id, i, ids, options)));
+  if (first < ids.length) {
+    let shown = first;
+    const more = el('div', { className: 'list-more' });
+    box.append(more);
+    const watcher = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      const next = ids.slice(shown, shown + LIST_STEP);
+      more.before(...next.map((id, k) => trackRow(id, shown + k, ids, options)));
+      shown += next.length;
+      if (listShown.key === key) listShown.count = shown;
+      if (shown >= ids.length) { watcher.disconnect(); more.remove(); }
+    }, { rootMargin: '1500px' });
+    watcher.observe(more);
+  }
+  return box;
+}
+
+function trackRow(id, i, ids, { context = ids, dates = false, plays = false } = {}) {
+  {
     const t = byId(id);
     const chosen = selecting?.ids.has(id);
     const like = iconButton(t.liked ? 'heartFull' : 'heart', 'В любимые', (e) => { e.stopPropagation(); toggleLike(id); }, t.liked ? 'on' : '');
@@ -414,7 +455,7 @@ function trackList(ids, { context = ids, dates = false, plays = false } = {}) {
       render();
     };
     return row;
-  }));
+  }
 }
 
 const addButton = (extra = '') => pill('Добавить', () => $('#file-input').click(), 'plus', extra);
@@ -590,6 +631,7 @@ function homeScreen(ids) {
 }
 
 function scrollToNewest() {
+  if (listShown.count !== Infinity) { showWholeList(); render(); }
   const main = $('#main');
   main.scrollTo({ top: main.scrollHeight, behavior: 'smooth' });
 }

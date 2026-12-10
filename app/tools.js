@@ -53,7 +53,7 @@ async function shareTrack(id) {
     let mime = shared.type;
     if (name.endsWith('.ogg') && !window.desktop) {
       const m4a = await toM4aForShare(shared, t);
-      if (m4a) { shared = m4a; name = m4a.name; mime = 'audio/mp4'; } else mime = 'application/octet-stream';
+      if (m4a) { shared = m4a; name = m4a.name; mime = m4a.type; } else mime = 'application/octet-stream';
     }
     if (isAndroidApp()) {
       toast('Готовлю файл…');
@@ -145,8 +145,11 @@ async function toM4aForShare(file, track) {
     const pcm = await new OfflineAudioContext(2, 1, 48000).decodeAudioData(await (await playableFile(file)).arrayBuffer());
     const cover = track?.cover instanceof Blob ? new Uint8Array(await track.cover.arrayBuffer()) : null;
     const tags = track && { title: track.title, artist: unknownArtist(track) ? '' : track.artist, album: track.album, cover, coverPng: track?.cover?.type === 'image/png' };
-    const m4a = await toAac(pcm, 160, null, tags);
-    return m4a && new File([m4a], file.name.replace(/.ogg$/, '.m4a'), { type: 'audio/mp4' });
+    const m4a = await toAac(pcm, 160, null, tags).catch(() => null);
+    if (m4a) return new File([m4a], file.name.replace(/.ogg$/, '.m4a'), { type: 'audio/mp4' });
+    // телефон не умеет делать m4a (так бывает на Android) — делаем mp3, он получается везде
+    const mp3 = await toMp3(pcm, tags);
+    return mp3 && new File([mp3], file.name.replace(/.ogg$/, '.mp3'), { type: 'audio/mpeg' });
   } catch (e) {
     console.warn('Не перегнали в m4a, отправляю как есть', e);
     return null;
@@ -395,3 +398,55 @@ window.takeSharedFiles = async () => {
     takingShared = false;
   }
 };
+
+// ---------- mp3 для отправки (кодировщик lamejs подгружается только когда нужен) ----------
+async function toMp3(pcm, tags) {
+  if (!window.lamejs) await loadScript('lame.min.js');
+  const channels = Math.min(2, pcm.numberOfChannels);
+  const encoder = new lamejs.Mp3Encoder(channels, pcm.sampleRate, 192);
+  const left = pcm.getChannelData(0);
+  const right = channels > 1 ? pcm.getChannelData(1) : left;
+  const toInt = (src, from, n) => {
+    const out = new Int16Array(n);
+    for (let i = 0; i < n; i++) { const v = Math.max(-1, Math.min(1, src[from + i])); out[i] = v < 0 ? v * 0x8000 : v * 0x7fff; }
+    return out;
+  };
+  const parts = [id3(tags)];
+  const step = 1152;
+  for (let i = 0, k = 0; i < left.length; i += step, k++) {
+    const n = Math.min(step, left.length - i);
+    const chunk = channels > 1 ? encoder.encodeBuffer(toInt(left, i, n), toInt(right, i, n)) : encoder.encodeBuffer(toInt(left, i, n));
+    if (chunk.length) parts.push(new Uint8Array(chunk));
+    if (k % 400 === 399) await new Promise((ok) => setTimeout(ok)); // не замораживаем экран
+  }
+  const end = encoder.flush();
+  if (end.length) parts.push(new Uint8Array(end));
+  return new Blob(parts, { type: 'audio/mpeg' });
+}
+
+// тег ID3v2.3: название, исполнитель, альбом и обложка — их показывают Telegram и плееры
+function id3(tags) {
+  if (!tags) return new Uint8Array(0);
+  const frames = [];
+  const u32 = (n) => [n >>> 24 & 255, n >>> 16 & 255, n >>> 8 & 255, n & 255];
+  const frame = (id, body) => frames.push(new Uint8Array([...new TextEncoder().encode(id), ...u32(body.length), 0, 0]), body);
+  const text = (id, value) => {
+    if (!value) return;
+    // UTF-16 с меткой порядка байт: кириллица читается везде
+    const str = String(value);
+    const body = new Uint8Array(3 + str.length * 2);
+    body[0] = 1; body[1] = 0xff; body[2] = 0xfe;
+    for (let i = 0; i < str.length; i++) { const c = str.charCodeAt(i); body[3 + i * 2] = c & 255; body[4 + i * 2] = c >> 8; }
+    frame(id, body);
+  };
+  text('TIT2', tags.title);
+  text('TPE1', tags.artist);
+  text('TALB', tags.album);
+  if (tags.cover?.length) {
+    const mime = new TextEncoder().encode(tags.coverPng ? 'image/png' : 'image/jpeg');
+    frame('APIC', new Uint8Array([0, ...mime, 0, 3, 0, ...tags.cover]));
+  }
+  const size = frames.reduce((s, f) => s + f.length, 0);
+  const syncsafe = [size >> 21 & 127, size >> 14 & 127, size >> 7 & 127, size & 127];
+  return new Uint8Array([0x49, 0x44, 0x33, 3, 0, 0, ...syncsafe, ...frames.flatMap((f) => [...f])]);
+}

@@ -434,3 +434,7 @@ html:not([data-theme="classic"]) #pl-popup { background: #1b1b24f2; }
 .share-people .person { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; border-radius: 12px; background: var(--hover); }
 .share-dialog .options .primary { background: var(--accent); color: #06130e; }
 .share-dialog .options .danger, #menu button.danger { color: #ff6b6b; }
+
+/* длинные списки: браузер не рисует строки, которых не видно */
+.tracks .row { content-visibility: auto; contain-intrinsic-size: auto 64px; }
+.list-more { height: 1px; }
