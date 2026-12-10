@@ -113,18 +113,18 @@ async function encodePcm(pcm, config, tail) {
 }
 
 // ---------- AAC в файле m4a ----------
-async function toAac(pcm, kbps, level) {
+async function toAac(pcm, kbps, level, tags) {
   const channels = pcm.numberOfChannels;
   const config = { codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: channels, bitrate: Math.max(96, kbps) * 1000, aac: { format: 'aac' } };
   if (!(await AudioEncoder.isConfigSupported(config)).supported) return null;
   const { packets, description } = await encodePcm(pcm, config, 2048);
   // настройки звука для проигрывателя (AudioSpecificConfig): AAC-LC, 48 кГц, число каналов
   const asc = description?.length ? description : Uint8Array.of(0x11, 0x80 | (channels << 3));
-  return Object.assign(new Blob([mp4Audio(packets.map((p) => p.data), asc, channels, pcm.length)], { type: 'audio/mp4' }), { level });
+  return Object.assign(new Blob([mp4Audio(packets.map((p) => p.data), asc, channels, pcm.length, tags)], { type: 'audio/mp4' }), { level });
 }
 
 // Минимальный файл MP4 со звуком: описание (moov) в начале, чтобы перемотка работала сразу.
-function mp4Audio(frames, asc, channels, length) {
+function mp4Audio(frames, asc, channels, length, tags) {
   const u8 = (...b) => Uint8Array.from(b);
   const u16 = (n) => u8(n >> 8 & 255, n & 255);
   const u32 = (n) => u8(n >>> 24 & 255, n >>> 16 & 255, n >>> 8 & 255, n & 255);
@@ -136,7 +136,7 @@ function mp4Audio(frames, asc, channels, length) {
   };
   const box = (type, ...parts) => {
     const body = join(parts);
-    return join([u32(body.length + 8), new TextEncoder().encode(type), body]);
+    return join([u32(body.length + 8), typeof type === 'string' ? new TextEncoder().encode(type) : type, body]);
   };
   const full = (type, version, flags, ...parts) => box(type, u8(version, flags >> 16 & 255, flags >> 8 & 255, flags & 255), ...parts);
   const zeros = (n) => new Uint8Array(n);
@@ -161,8 +161,21 @@ function mp4Audio(frames, asc, channels, length) {
       full('hdlr', 0, 0, u32(0), new TextEncoder().encode('soun'), zeros(12), u8(0)), minf);
     const ms = Math.round(seconds * 1000);
     const trak = box('trak', full('tkhd', 0, 3, u32(0), u32(0), u32(1), u32(0), u32(ms), zeros(8), u16(0), u16(0), u16(0x100), u16(0), matrix, u32(0), u32(0)), mdia);
-    return box('moov', full('mvhd', 0, 0, u32(0), u32(0), u32(1000), u32(ms), u32(0x10000), u16(0x100), zeros(10), matrix, zeros(24), u32(2)), trak);
+    return box('moov', full('mvhd', 0, 0, u32(0), u32(0), u32(1000), u32(ms), u32(0x10000), u16(0x100), zeros(10), matrix, zeros(24), u32(2)), trak, ...udta());
   };
+  function udta() {
+    if (!tags) return [];
+    const item = (name, kind, bytes) => box(name, box('data', u32(kind), u32(0), bytes));
+    const text = (str) => new TextEncoder().encode(String(str));
+    const list = [
+      tags.title && item(u8(0xa9, 0x6e, 0x61, 0x6d), 1, text(tags.title)), // ©nam
+      tags.artist && item(u8(0xa9, 0x41, 0x52, 0x54), 1, text(tags.artist)), // ©ART
+      tags.album && item(u8(0xa9, 0x61, 0x6c, 0x62), 1, text(tags.album)), // ©alb
+      tags.cover && item('covr', tags.coverPng ? 14 : 13, tags.cover),
+    ].filter(Boolean);
+    if (!list.length) return [];
+    return [box('udta', full('meta', 0, 0, full('hdlr', 0, 0, u32(0), text('mdir'), text('appl'), zeros(9)), box('ilst', ...list)))];
+  }
   const ftyp = box('ftyp', new TextEncoder().encode('M4A '), u32(0), new TextEncoder().encode('M4A mp42isom'));
   const size = build(0).length;
   const moov = build(ftyp.length + size + 8);

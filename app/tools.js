@@ -52,7 +52,7 @@ async function shareTrack(id) {
     let shared = new File([file], name, { type: mimeFor(name, file) });
     let mime = shared.type;
     if (name.endsWith('.ogg') && !window.desktop) {
-      const m4a = await toM4aForShare(shared);
+      const m4a = await toM4aForShare(shared, t);
       if (m4a) { shared = m4a; name = m4a.name; mime = 'audio/mp4'; } else mime = 'application/octet-stream';
     }
     if (isAndroidApp()) {
@@ -139,11 +139,13 @@ function shareDialog(t, file) {
 }
 const canShareFiles = () => !window.desktop && !!navigator.canShare?.({ files: [new File(['x'], 'x.ogg', { type: 'audio/ogg' })] });
 
-async function toM4aForShare(file) {
+async function toM4aForShare(file, track) {
   try {
     toast('Готовлю файл…');
     const pcm = await new OfflineAudioContext(2, 1, 48000).decodeAudioData(await (await playableFile(file)).arrayBuffer());
-    const m4a = await toAac(pcm, 160, null);
+    const cover = track?.cover instanceof Blob ? new Uint8Array(await track.cover.arrayBuffer()) : null;
+    const tags = track && { title: track.title, artist: unknownArtist(track) ? '' : track.artist, album: track.album, cover, coverPng: track?.cover?.type === 'image/png' };
+    const m4a = await toAac(pcm, 160, null, tags);
     return m4a && new File([m4a], file.name.replace(/.ogg$/, '.m4a'), { type: 'audio/mp4' });
   } catch (e) {
     console.warn('Не перегнали в m4a, отправляю как есть', e);
