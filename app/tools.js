@@ -44,18 +44,25 @@ async function shareTrack(id) {
   const t = byId(id);
   const file = t && await trackFile(id);
   if (!file) return toast('Файла трека нет ни здесь, ни на Диске');
-  const name = fileNameFor(t, file);
+  let name = fileNameFor(t, file);
   try {
+    // Сжатые треки — .ogg (opus). Telegram и WhatsApp считают такой файл голосовым сообщением,
+    // а на iPhone он может не открыться. Поэтому отправляем как обычную музыку m4a;
+    // если телефон не умеет её делать — отправляем файлом, а не голосовым.
+    let shared = new File([file], name, { type: mimeFor(name, file) });
+    let mime = shared.type;
+    if (name.endsWith('.ogg') && !window.desktop) {
+      const m4a = await toM4aForShare(shared);
+      if (m4a) { shared = m4a; name = m4a.name; mime = 'audio/mp4'; } else mime = 'application/octet-stream';
+    }
     if (isAndroidApp()) {
       toast('Готовлю файл…');
-      const path = await nativeTemp(file, name);
-      await nativeTools('share', { path, mime: mimeFor(name, file), title: t.title });
+      const path = await nativeTemp(shared, name);
+      await nativeTools('share', { path, mime, title: t.title });
       return;
     }
     // iPhone и Android в браузере: системное окно «Поделиться» (Telegram, AirDrop, «Сохранить в Файлы»…)
-    let shared = new File([file], name, { type: mimeFor(name, file) });
-    // .ogg у получателей с iPhone может не открыться — перегоняем в m4a, если телефон это умеет
-    if (IOS && name.endsWith('.ogg')) shared = await toM4aForShare(shared) || shared;
+    if (mime !== shared.type) shared = new File([shared], name, { type: mime });
     if (!window.desktop && navigator.canShare?.({ files: [shared] })) return shareDialog(t, shared);
     // на компьютере — обычное окно «Сохранить как»
     const url = URL.createObjectURL(file);
