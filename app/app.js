@@ -179,6 +179,9 @@ function qualityControls() {
 
 // ---------- добавление файлов ----------
 async function addFiles(fileList) {
+  const lists = [...fileList].filter(isPlaylistFile); // присланные плейлисты
+  for (const file of lists) await importPlaylist(file);
+  if (lists.length && lists.length === fileList.length) return;
   const files = [...fileList].filter((f) => f.type.startsWith('audio/') || isVideo(f) || /\.(mp3|flac|wav|ogg|opus|m4a|aac)$/i.test(f.name));
   if (!files.length) return toast('Среди файлов нет музыки');
   const target = view.name === 'playlist' ? playlists.find((p) => p.id === view.id) : null;
@@ -615,6 +618,7 @@ function playlistMenu(p, e) {
     ['Открыть', () => go({ name: 'playlist', id: p.id })],
     [p.pinned ? 'Открепить' : 'Закрепить', () => togglePin(p)],
     ['Переименовать', () => renamePlaylist(p)],
+    ids.length && ['Поделиться плейлистом', () => sharePlaylist(p, ids)],
     ['Своё фото', () => pickPhoto(p)],
     p.image && ['Убрать фото', () => removePhoto(p)],
     // подменю открываем после этого нажатия, иначе оно тут же закроется
@@ -860,6 +864,7 @@ function playlistScreen(ids) {
       !isLiked && pill('Из загруженных', () => select(playlist.id), 'check'),
       addButton(),
       offlineButton(ids),
+      ids.length > 0 && pill('Поделиться', () => sharePlaylist(isLiked ? null : playlist, ids)),
       !isLiked && pill('Своё фото', () => pickPhoto(playlist)),
       !isLiked && playlist.image && pill('Убрать фото', () => removePhoto(playlist)),
       !isLiked && pill('Переименовать', () => renamePlaylist(playlist)),

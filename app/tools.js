@@ -194,3 +194,172 @@ async function iosRingtone(id) {
   document.body.append(dialog);
   dialog.showModal();
 }
+
+// ---------- поделиться плейлистом ----------
+// Весь плейлист — один файл .zip: треки (уже сжатые), обложки, фото и порядок. Получатель выбирает его в «Добавить».
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+function crc32(bytes, crc = 0) {
+  crc = ~crc >>> 0;
+  for (let i = 0; i < bytes.length; i++) crc = CRC_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+  return ~crc >>> 0;
+}
+
+// Простой zip без сжатия (музыка и так сжата): открывается и в приложении, и обычным архиватором.
+async function makeZip(entries) {
+  const parts = [], central = [];
+  let offset = 0;
+  const utf8 = new TextEncoder();
+  for (const { name, blob } of entries) {
+    const nameBytes = utf8.encode(name);
+    let crc = 0;
+    for (let at = 0; at < blob.size; at += 8 << 20) crc = crc32(new Uint8Array(await blob.slice(at, at + (8 << 20)).arrayBuffer()), crc);
+    const head = new DataView(new ArrayBuffer(30));
+    head.setUint32(0, 0x04034b50, true); head.setUint16(4, 20, true); head.setUint16(6, 0x0800, true);
+    head.setUint32(14, crc, true); head.setUint32(18, blob.size, true); head.setUint32(22, blob.size, true);
+    head.setUint16(26, nameBytes.length, true);
+    parts.push(head.buffer, nameBytes, blob);
+    const dir = new DataView(new ArrayBuffer(46));
+    dir.setUint32(0, 0x02014b50, true); dir.setUint16(4, 20, true); dir.setUint16(6, 20, true); dir.setUint16(8, 0x0800, true);
+    dir.setUint32(16, crc, true); dir.setUint32(20, blob.size, true); dir.setUint32(24, blob.size, true);
+    dir.setUint16(28, nameBytes.length, true); dir.setUint32(42, offset, true);
+    central.push(dir.buffer, nameBytes);
+    offset += 30 + nameBytes.length + blob.size;
+  }
+  const dirSize = central.reduce((s, p) => s + p.byteLength, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, entries.length, true); end.setUint16(10, entries.length, true);
+  end.setUint32(12, dirSize, true); end.setUint32(16, offset, true);
+  return new Blob([...parts, ...central, end.buffer], { type: 'application/zip' });
+}
+
+// Содержимое zip: имя → кусок файла (без копирования в память).
+async function readZip(file) {
+  const tail = new DataView(await file.slice(Math.max(0, file.size - 65558)).arrayBuffer());
+  let end = -1;
+  for (let i = tail.byteLength - 22; i >= 0; i--) if (tail.getUint32(i, true) === 0x06054b50) { end = i; break; }
+  if (end < 0) throw new Error('это не архив');
+  const count = tail.getUint16(end + 10, true), dirSize = tail.getUint32(end + 12, true), dirAt = tail.getUint32(end + 16, true);
+  const dir = new DataView(await file.slice(dirAt, dirAt + dirSize).arrayBuffer());
+  const utf8 = new TextDecoder();
+  const out = new Map();
+  for (let i = 0, at = 0; i < count; i++) {
+    const method = dir.getUint16(at + 10, true), size = dir.getUint32(at + 20, true);
+    const nameLength = dir.getUint16(at + 28, true), extra = dir.getUint16(at + 30, true), comment = dir.getUint16(at + 32, true);
+    const local = dir.getUint32(at + 42, true);
+    const name = utf8.decode(new Uint8Array(dir.buffer, at + 46, nameLength));
+    if (method === 0) out.set(name, { local, size });
+    at += 46 + nameLength + extra + comment;
+  }
+  for (const [name, entry] of out) {
+    const head = new DataView(await file.slice(entry.local, entry.local + 30).arrayBuffer());
+    const start = entry.local + 30 + head.getUint16(26, true) + head.getUint16(28, true);
+    out.set(name, file.slice(start, start + entry.size));
+  }
+  return out;
+}
+
+const extOf = (blob) => (blob.type.includes('ogg') ? 'ogg' : blob.type.includes('mp4') ? 'm4a' : blob.type.includes('png') ? 'png' : 'bin');
+
+async function sharePlaylist(p, ids) {
+  ids = ids.filter(byId);
+  if (!ids.length) return toast('В плейлисте нет треков');
+  const name = p ? p.name : 'Любимые';
+  try {
+    const entries = [], list = [];
+    for (const [i, id] of ids.entries()) {
+      toast(`Собираю плейлист: ${i + 1} из ${ids.length}`);
+      const t = byId(id);
+      const file = await trackFile(id);
+      if (!file) continue;
+      const item = {
+        id: t.id, title: t.title, artist: t.artist, duration: t.duration, fileName: t.fileName, size: t.size,
+        compressed: t.compressed, level: t.level, video: t.video, type: file.type, file: `tracks/${i}.${extOf(file)}`,
+      };
+      entries.push({ name: item.file, blob: file });
+      if (t.cover) { item.cover = `covers/${i}.jpg`; item.coverType = t.cover.type; entries.push({ name: item.cover, blob: t.cover }); }
+      list.push(item);
+    }
+    if (!list.length) return toast('Файлов треков нет ни здесь, ни на Диске');
+    const meta = { app: 'MyMusic', kind: 'playlist', version: 1, id: p?.id || 'liked-' + crypto.randomUUID(), name, tracks: list };
+    if (p?.image) { meta.image = 'photo.jpg'; meta.imageType = p.image.type; entries.push({ name: 'photo.jpg', blob: p.image }); }
+    entries.unshift({ name: 'playlist.json', blob: new Blob([JSON.stringify(meta)], { type: 'application/json' }) });
+    const zip = await makeZip(entries);
+    if (zip.size > 1.9 * 1024 ** 3) return toast('Плейлист больше 2 ГБ — столько не пропустит Telegram. Раздели его на два.');
+    const fileName = `${name.replace(/[\/:*?"<>|\u0000-\u001f]+/g, ' ').trim().slice(0, 80) || 'Плейлист'} (плейлист MyMusic).zip`;
+    if (isAndroidApp()) {
+      toast('Готовлю файл…');
+      const path = await nativeTemp(zip, fileName);
+      await nativeTools('share', { path, mime: 'application/zip', title: name });
+      return;
+    }
+    const shared = new File([zip], fileName, { type: 'application/zip' });
+    if (!window.desktop && navigator.canShare?.({ files: [shared] })) return shareDialog({ title: `Плейлист «${name}»` }, shared);
+    const url = URL.createObjectURL(zip);
+    el('a', { href: url, download: fileName }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 120000);
+    toast(`Сохрани файл и отправь его. Получатель выбирает его в «Добавить»`);
+  } catch (e) {
+    console.error(e);
+    toast(`Не получилось собрать плейлист: ${e.message || e}`);
+  }
+}
+
+const isPlaylistFile = (f) => /\.zip$/i.test(f.name) || f.type === 'application/zip' || f.type === 'application/x-zip-compressed';
+
+// Открываем присланный плейлист: треки, которые уже есть, второй раз не добавляем.
+async function importPlaylist(file) {
+  let zip, meta;
+  try {
+    zip = await readZip(file);
+    meta = JSON.parse(await zip.get('playlist.json')?.text());
+  } catch {
+    return toast(`«${file.name}» — не плейлист из MyMusic`);
+  }
+  if (meta?.app !== 'MyMusic' || !Array.isArray(meta.tracks)) return toast(`«${file.name}» — не плейлист из MyMusic`);
+  const same = (a, b) => a.title?.toLowerCase() === b.title?.toLowerCase() && a.artist?.toLowerCase() === b.artist?.toLowerCase() && Math.abs((a.duration || 0) - (b.duration || 0)) < 2;
+  const ids = [];
+  let added = 0, had = 0;
+  for (const [i, item] of meta.tracks.entries()) {
+    toast(`Добавляю «${meta.name}»: ${i + 1} из ${meta.tracks.length}`);
+    const existing = byId(item.id) || tracks.find((t) => same(t, item));
+    if (existing) { ids.push(existing.id); had++; continue; }
+    const blob = zip.get(item.file);
+    if (!blob) continue;
+    const stored = new Blob([blob], { type: item.type || '' });
+    const coverBlob = item.cover && zip.get(item.cover);
+    const track = {
+      id: item.id || crypto.randomUUID(), title: item.title || 'Без названия', artist: item.artist || 'Неизвестный исполнитель',
+      duration: item.duration || 0, fileName: item.fileName || item.file, size: item.size || stored.size,
+      compressed: !!item.compressed, storedSize: stored.size, liked: false, added: Date.now() + i,
+      cover: coverBlob ? new Blob([coverBlob], { type: item.coverType || 'image/jpeg' }) : null,
+      ...(item.level && { level: item.level }), ...(item.video && { video: true }),
+    };
+    await done(store('files', 'readwrite').put(stored, track.id));
+    await saveTrack(track);
+    tracks.push(track);
+    onDevice.add(track.id);
+    ids.push(track.id);
+    added++;
+  }
+  let p = playlists.find((x) => x.id === meta.id);
+  if (p) {
+    p.tracks.push(...ids.filter((id) => !p.tracks.includes(id)));
+  } else {
+    p = { id: meta.id || crypto.randomUUID(), name: meta.name || 'Плейлист', tracks: [...new Set(ids)], created: Date.now() };
+    const photo = meta.image && zip.get(meta.image);
+    if (photo) p.image = new Blob([photo], { type: meta.imageType || 'image/jpeg' });
+    playlists.push(p);
+  }
+  await savePlaylist(p);
+  navigator.storage?.persist?.();
+  go({ name: 'playlist', id: p.id });
+  toast(`Плейлист «${p.name}»: новых треков ${added}` + (had ? `, уже были ${had}` : ''));
+}
