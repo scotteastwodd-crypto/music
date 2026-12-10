@@ -197,7 +197,7 @@ async function addFiles(fileList) {
         const duration = await readDuration(file);
         if (duration === null) { failed++; continue; }
         const tags = await readTags(file).catch(() => ({}));
-        const name = file.name.replace(/\.[^.]+$/, '');
+        const name = noTrackNumber(file.name.replace(/\.[^.]+$/, '')) || file.name.replace(/\.[^.]+$/, '');
         const [first, ...rest] = name.split(' - ');
         const video = isVideo(file);
         if (video || worthCompressing(file, duration, tags.cover?.size)) toast(`${video ? 'Достаю звук из видео' : 'Сжимаю'}: ${file.name}`);
@@ -824,15 +824,6 @@ function overlayControls() {
   return el('div', {}, select, el('div', { className: 'sub', textContent: 'Когда окно программы свёрнуто или за другими окнами, при смене трека и паузе в углу экрана на 3 секунды появляется плашка с кнопками. Наведи мышь — не исчезнет.' }));
 }
 
-// Discord: «Слушает …» в профиле — только если включить
-function discordControls() {
-  const box = el('input', { type: 'checkbox', checked: discordOn() });
-  const wrap = el('div', {}, el('label', { className: 'switch' }, box, ' Показывать в Discord, что я слушаю'),
-    el('div', { className: 'sub', textContent: 'Друзья в Discord увидят название трека и исполнителя. По умолчанию выключено. Нужен запущенный Discord на этом компьютере.' }));
-  box.onchange = () => { localStorage.discord = box.checked ? 'on' : 'off'; mediaKey = ''; mediaArtFor = null; updateMedia(true); };
-  window.desktop.discordAvailable?.().then((ok) => { if (!ok) wrap.hidden = true; }).catch(() => { wrap.hidden = true; });
-  return wrap;
-}
 
 function settingsScreen() {
   const now = tracks.reduce((sum, t) => sum + storedSize(t), 0);
@@ -850,7 +841,7 @@ function settingsScreen() {
       el('div', { className: 'sub', textContent: 'Басс поднимает низкие частоты у всех треков. Усиление громкости выбирается в плеере.'
         + (IOS ? ' На iPhone звук готовится перед включением трека, поэтому смена режима слышна через секунду.' : '') })),
     section('Обложки', coverControls()),
-    window.desktop?.media && section('Миниплеер и Discord', overlayControls(), discordControls()),
+    window.desktop?.media && section('Миниплеер', overlayControls()),
     section('Порядок и копия', el('div', { className: 'bar' }, pill('Найти дубликаты', findDuplicates), pill('Сохранить резервную копию', saveBackup)),
       el('div', { className: 'sub', textContent: 'Дубликаты — один и тот же трек, добавленный дважды. Резервная копия — вся музыка, плейлисты и лайки в файлах .zip: их можно хранить где угодно, а вернуть через «Добавить».' })),
     section('Сжатие новых треков', ...qualityControls(),

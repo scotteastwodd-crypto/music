@@ -3,7 +3,12 @@
 // Наружу уходят только эти два слова — сами файлы никуда не отправляются.
 
 const SEARCH = 'https://api.deezer.com/search?limit=15&q=';
-const unknownArtist = (t) => !t.artist || t.artist === 'Неизвестный исполнитель';
+const unknownArtist = (t) => !t.artist || t.artist === 'Неизвестный исполнитель' || /^\s*[a-d]?\d{1,3}\s*$/i.test(t.artist);
+// номер трека из альбома в начале: «03. Пачка сигарет», «1 - …», «A2 …»
+// («50 Cent», «21 Savage», «99 Problems» не трогаем: номер — только с точкой, чёрточкой или нулём впереди)
+const noTrackNumber = (s) => String(s || '').replace(/^\s*(?:cd\s*\d+\s*[-.]\s*)?(?:[a-d]?\d{1,3}\s*[-–—._)]\s*|0\d\s+)/i, '');
+// в каталоге к названию бывает дописано: «(Original Motion Picture Soundtrack)», «- Remastered 2011», «(feat. …)»
+const bareTitle = (s) => String(s || '').replace(/\(.*?\)|\[.*?\]/g, ' ').replace(/\s[-–—]\s.*$/, ' ').trim();
 
 // Названия у треков бывают свои: по-русски («токсис»), с приписками, с ошибками.
 // Поэтому сравниваем не буквы, а «звучание»: русское переводим в латиницу и упрощаем похожие сочетания.
@@ -38,8 +43,9 @@ function covered(theirs, ours) {
 
 // Насколько найденное похоже на наш трек: artist и title от 0 до 1.
 function coverMatch(track, found) {
-  const all = soundWords(`${unknownArtist(track) ? '' : track.artist} ${track.title} ${(track.fileName || '').replace(/\.\w+$/, '')}`);
-  const title = covered(soundWords(found.title), all);
+  const all = soundWords(`${unknownArtist(track) ? '' : noTrackNumber(track.artist)} ${noTrackNumber(track.title)} ${noTrackNumber((track.fileName || '').replace(/\.\w+$/, ''))}`);
+  const short = bareTitle(found.title);
+  const title = Math.max(covered(soundWords(found.title), all), short ? covered(soundWords(short), all) : 0);
   const artist = covered(soundWords(found.artist), all);
   return { titleMatch: title, artistMatch: artist, score: title * 2 + artist * 2 };
 }
@@ -47,12 +53,12 @@ function coverMatch(track, found) {
 // Варианты запроса: как написано у меня, без приписок в скобках, латиницей и только название.
 function coverQueries(track) {
   const clean = (s) => String(s || '').replace(/\(.*?\)|\[.*?\]|\{.*?\}/g, ' ').replace(/\b(feat|ft|prod)\b.*$/i, ' ').replace(/[_|]+/g, ' ').replace(/\s+/g, ' ').trim();
-  const artist = unknownArtist(track) ? '' : clean(track.artist);
-  const title = clean(track.title);
+  const artist = unknownArtist(track) ? '' : clean(noTrackNumber(track.artist));
+  const title = clean(noTrackNumber(track.title));
   // приписки без скобок мешают поиску: пробуем и только начало названия, и одного исполнителя
   const start = title.split(' ').slice(0, 2).join(' ');
   const list = [`${artist} ${title}`, `${latin(artist)} ${title}`, `${latin(artist)} ${latin(title)}`, `${artist} ${start}`, `${latin(artist)} ${start}`, title, artist, latin(artist)];
-  if (!artist) list.push(clean((track.fileName || '').replace(/\.\w+$/, '')));
+  if (!artist) list.push(clean(noTrackNumber((track.fileName || '').replace(/\.\w+$/, ''))));
   return [...new Set(list.map((q) => q.trim()).filter((q) => q.length > 1))];
 }
 

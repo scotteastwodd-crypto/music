@@ -39,38 +39,23 @@ async function sendMedia(force) {
   await window.Capacitor.nativePromise('Media', 'update', data);
 }
 
-// программа для Windows: кнопки на панели задач, миниплеер в углу экрана и статус в Discord
+// программа для Windows: кнопки на панели задач и миниплеер в углу экрана
 const overlayCorner = () => localStorage.overlay || 'top-left';
-const discordOn = () => localStorage.discord === 'on';
-const discordCovers = new Map(); // трек → адрес обложки в интернете (Discord берёт картинку только по ссылке)
 function updateTaskbar() {
   const track = byId(current);
   if (!track) return;
   const state = {
-    id: track.id, title: track.title, artist: track.artist, playing: !audio.paused, corner: overlayCorner(), discord: discordOn(),
-    coverUrl: discordCovers.get(track.id) || '',
+    id: track.id, title: track.title, artist: track.artist, playing: !audio.paused, corner: overlayCorner(),
   };
   const key = JSON.stringify(state);
   if (key === mediaKey) return;
   mediaKey = key;
-  state.position = audio.currentTime || 0;
-  state.duration = audio.duration || track.duration || 0;
   const send = (cover) => window.desktop.media(cover === undefined ? state : { ...state, cover });
   if (mediaArtFor === track.id) return send();
   mediaArtFor = track.id;
   send('');
   if (track.cover) toBase64(track.cover).then((data) => { if (current === track.id && data) send(`data:${track.cover.type || 'image/jpeg'};base64,${data}`); });
-  if (discordOn() && !discordCovers.has(track.id) && navigator.onLine) {
-    discordCovers.set(track.id, '');
-    findCovers(track, { quick: true }).then((found) => {
-      if (!sureCover(found[0])) return;
-      discordCovers.set(track.id, found[0].thumb || found[0].url);
-      if (current === track.id) { mediaKey = ''; updateTaskbar(); }
-    }).catch(() => {});
-  }
 }
-// позиция для Discord: после перемотки
-addEventListener('DOMContentLoaded', () => audio.addEventListener('seeked', () => { if (window.desktop?.media && discordOn()) { mediaKey = ''; updateTaskbar(); } }));
 
 function stopMedia() {
   window.desktop?.media?.(null);
