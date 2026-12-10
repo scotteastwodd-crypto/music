@@ -33,6 +33,8 @@ if (back.get('access_token') && back.get('state') === sessionStorage.loginState)
 if (back.has('access_token') || back.has('error')) history.replaceState(null, '', location.pathname);
 
 function redirectToGoogle() {
+  saveSession(); // место в треке запомнится, после входа можно продолжить
+  sessionStorage.syncAfterLogin = '1';
   const state = crypto.randomUUID();
   sessionStorage.loginState = state;
   const params = new URLSearchParams({
@@ -53,6 +55,7 @@ async function signIn(quiet = false) {
     tokenUntil = Date.now() + (r.expires_in - 60) * 1000;
     return;
   }
+  if (quiet) throw new Error('Нужен вход в Google'); // сама синхронизация окон не открывает
   if (loginByRedirect()) return redirectToGoogle();
   if (!window.google?.accounts) await loadScript('https://accounts.google.com/gsi/client');
   await new Promise((ok, fail) => {

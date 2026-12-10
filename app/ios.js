@@ -315,3 +315,20 @@ function iosInstallHint() {
   box.append(el('button', { className: 'pill', textContent: 'Понятно', onclick: () => { localStorage.iosHintClosed = '1'; box.remove(); } }));
   return box;
 }
+
+// ---------- свайп «назад» ----------
+// В приложении с экрана «Домой» у iPhone нет жеста «назад»: делаем свой — провести от левого края вправо.
+if (IOS) {
+  let start = null;
+  document.addEventListener('touchstart', (e) => {
+    const t = e.touches[0];
+    start = e.touches.length === 1 && t.clientX < 24 ? { x: t.clientX, y: t.clientY } : null;
+  }, { passive: true });
+  document.addEventListener('touchend', (e) => {
+    if (!start) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - start.x, dy = Math.abs(t.clientY - start.y);
+    start = null;
+    if (dx > 70 && dy < dx * 0.6) window.handleBack?.();
+  }, { passive: true });
+}

@@ -52,6 +52,9 @@ async function shareTrack(id) {
       await nativeTools('share', { path, mime: mimeFor(name, file), title: t.title });
       return;
     }
+    // iPhone и Android в браузере: системное окно «Поделиться» (Telegram, AirDrop, «Сохранить в Файлы»…)
+    const shared = new File([file], name, { type: mimeFor(name, file) });
+    if (!window.desktop && navigator.canShare?.({ files: [shared] })) return shareDialog(t, shared);
     // на компьютере — обычное окно «Сохранить как»
     const url = URL.createObjectURL(file);
     el('a', { href: url, download: name }).click();
@@ -108,3 +111,21 @@ async function webGet(url, binary = false) {
   if (!res.ok) throw new Error(`код ${res.status}`);
   return binary ? res.blob() : res.json();
 }
+
+// Окно «Поделиться» браузер открывает только сразу после нажатия, а файл готовится дольше.
+// Поэтому сначала готовим файл, а потом показываем кнопку, которая открывает окно мгновенно.
+function shareDialog(t, file) {
+  const dialog = el('dialog', { className: 'where' });
+  const go = el('button', { className: 'option primary', textContent: 'Отправить' });
+  go.onclick = () => {
+    dialog.close();
+    navigator.share({ files: [file], title: t.title }).catch((e) => { if (e.name !== 'AbortError') toast('Не получилось отправить файл'); });
+  };
+  dialog.append(el('p', { textContent: `«${t.title}» готов к отправке` }),
+    el('div', { className: 'sub', textContent: `${file.name} · ${mb(file.size)}` }),
+    el('div', { className: 'options' }, go, el('button', { className: 'option', textContent: 'Отмена', onclick: () => dialog.close() })));
+  dialog.onclose = () => setTimeout(() => dialog.remove(), 300);
+  document.body.append(dialog);
+  dialog.showModal();
+}
+const canShareFiles = () => !window.desktop && !!navigator.canShare?.({ files: [new File(['x'], 'x.ogg', { type: 'audio/ogg' })] });

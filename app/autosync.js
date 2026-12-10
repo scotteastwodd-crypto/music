@@ -4,7 +4,8 @@
 
 let autoTimer;
 let autoDirty = false;
-const canAutoSync = () => autoSync() && !!window.desktop && !!account && navigator.onLine;
+// в программе и APK вход запоминается; на сайте — синхронизируем сами, пока действует вход (около часа)
+const canAutoSync = () => autoSync() && navigator.onLine && (window.desktop ? !!account : signedIn());
 
 function scheduleSync(delay = 4000) {
   autoDirty = true;

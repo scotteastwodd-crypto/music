@@ -1083,7 +1083,7 @@ function trackMenu(id, anchor) {
     }),
     storageMode() !== 'local' && onDevice.has(id) && (!window.desktop || account) && option('Убрать с устройства (на Диске останется)', () => removeFromDevice([id])),
     !onDevice.has(id) && option('Скачать на устройство', () => downloadForOffline([id])),
-    option(isAndroidApp() ? 'Отправить файлом' : 'Сохранить файлом', () => shareTrack(id)),
+    option(isAndroidApp() || canShareFiles() ? 'Отправить файлом' : 'Сохранить файлом', () => shareTrack(id)),
     isAndroidApp() && option('Поставить на звонок или будильник…', () => setTimeout(() => ringtoneMenu(id, anchor))),
     option(byId(id).cover ? 'Сменить обложку…' : 'Найти обложку…', () => pickCover(id)),
     option('Удалить везде', () => deleteTrack(id)),
@@ -1144,6 +1144,18 @@ if ('mediaSession' in navigator) {
   // клавиши на клавиатуре и панель Windows: продолжаем так же, как кнопкой в приложении
   navigator.mediaSession.setActionHandler('play', () => resumePlayback());
   navigator.mediaSession.setActionHandler('pause', () => audio.pause());
+  // перемотка с экрана блокировки и из шторки
+  const handler = (name, run) => { try { navigator.mediaSession.setActionHandler(name, run); } catch { /* браузер не умеет */ } };
+  handler('seekto', (e) => { audio.currentTime = e.seekTime; });
+  handler('seekbackward', (e) => { audio.currentTime = Math.max(0, audio.currentTime - (e.seekOffset || 10)); });
+  handler('seekforward', (e) => { audio.currentTime = Math.min(audio.duration || 0, audio.currentTime + (e.seekOffset || 10)); });
+  let shownAt = 0;
+  const position = () => {
+    if (!audio.duration || !isFinite(audio.duration)) return;
+    try { navigator.mediaSession.setPositionState({ duration: audio.duration, position: Math.min(audio.currentTime, audio.duration), playbackRate: 1 }); } catch { /* пропускаем */ }
+  };
+  audio.addEventListener('timeupdate', () => { if (Date.now() - shownAt > 5000) { shownAt = Date.now(); position(); } });
+  for (const name of ['loadedmetadata', 'seeked', 'play', 'pause']) audio.addEventListener(name, position);
 }
 
 document.addEventListener('click', (e) => {
@@ -1193,6 +1205,9 @@ document.addEventListener('drop', (e) => {
     if (isAndroidApp()) checkUpdate();
     if (window.desktop && sessionStorage.syncAfterSwitch) {
       sessionStorage.syncAfterSwitch = '';
+      syncNow();
+    } else if (!window.desktop && sessionStorage.syncAfterLogin && signedIn()) {
+      sessionStorage.syncAfterLogin = ''; // вернулись со страницы входа Google — доделываем синхронизацию
       syncNow();
     } else scheduleSync(1500);
   } catch (e) {
