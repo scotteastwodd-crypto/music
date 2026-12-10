@@ -17,13 +17,25 @@ const loadScript = (src) => new Promise((ok, fail) => {
 
 const signedIn = () => token && Date.now() < tokenUntil;
 
-// На сайте пропуск Google живёт час: держим его до закрытия приложения, чтобы не входить после каждой перезагрузки.
-const keepToken = () => { sessionStorage.googleToken = JSON.stringify({ token, tokenUntil }); };
-try { ({ token, tokenUntil } = JSON.parse(sessionStorage.googleToken || '{}')); } catch { /* пропуска нет */ }
+// На сайте пропуск Google живёт час: держим его, чтобы не входить заново после каждого перезапуска.
+const keepToken = () => { localStorage.googleToken = JSON.stringify({ token, tokenUntil }); rememberEmail(); };
+try { ({ token, tokenUntil } = JSON.parse(localStorage.googleToken || '{}')); } catch { /* пропуска нет */ }
+
+// Почта аккаунта нужна, чтобы потом продлевать вход без вопросов «какой аккаунт?». Хранится только на этом устройстве.
+async function rememberEmail() {
+  if (window.desktop || localStorage.googleEmail) return;
+  try {
+    const res = await fetch('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)', { headers: { Authorization: `Bearer ${token}` } });
+    if (res.ok) localStorage.googleEmail = (await res.json()).user?.emailAddress || '';
+  } catch { /* не страшно */ }
+}
 
 // Сайт на экране «Домой» iPhone плохо открывает всплывающие окна, поэтому там вход — переходом на страницу Google и обратно.
 const loginByRedirect = () => IOS && navigator.standalone === true;
 const back = new URLSearchParams(location.hash.slice(1));
+const silentReturn = sessionStorage.silentLogin === '1' && back.get('state') === sessionStorage.loginState;
+sessionStorage.silentLogin = '';
+if (back.get('error') && silentReturn) console.info('Тихое продление входа не прошло — войдёшь кнопкой «Синхронизировать»');
 if (back.get('access_token') && back.get('state') === sessionStorage.loginState) {
   token = back.get('access_token');
   tokenUntil = Date.now() + (Number(back.get('expires_in') || 3600) - 60) * 1000;
@@ -32,14 +44,18 @@ if (back.get('access_token') && back.get('state') === sessionStorage.loginState)
 }
 if (back.has('access_token') || back.has('error')) history.replaceState(null, '', location.pathname);
 
-function redirectToGoogle() {
+// silent — продлить вход без единого нажатия: Google сразу вернёт обратно, если аккаунт уже разрешал доступ.
+function redirectToGoogle(silent = false) {
   saveSession(); // место в треке запомнится, после входа можно продолжить
-  sessionStorage.syncAfterLogin = '1';
+  if (silent) sessionStorage.silentLogin = '1';
+  else sessionStorage.syncAfterLogin = '1';
   const state = crypto.randomUUID();
   sessionStorage.loginState = state;
   const params = new URLSearchParams({
     client_id: CONFIG.clientId, response_type: 'token', state, include_granted_scopes: 'true',
     scope: 'https://www.googleapis.com/auth/drive.file', redirect_uri: location.origin + location.pathname,
+    ...(localStorage.googleEmail && { login_hint: localStorage.googleEmail }),
+    ...(silent && { prompt: 'none' }),
   });
   location.href = `https://accounts.google.com/o/oauth2/v2/auth?${params}`;
   return new Promise(() => {}); // страница сейчас уйдёт на Google
@@ -299,4 +315,19 @@ const syncNow = () => storageMode() === 'local'
 const downloadForOffline = (ids) => withDrive(async () => {
   const { total, count } = await downloadMissing(ids);
   toast(total ? `Скачано для офлайна: ${count} из ${total}` : 'Всё уже скачано');
+});
+
+// iPhone: вход живёт час. Когда он истёк, а музыка не играет, на секунду заходим к Google и сразу возвращаемся —
+// без нажатий и пароля. Если Google попросит подтверждения, ничего не делаем: войдёшь кнопкой «Синхронизировать».
+function renewLoginQuietly() {
+  if (!loginByRedirect() || signedIn() || !localStorage.googleEmail || !navigator.onLine) return;
+  if (storageMode() === 'local' || !autoSync() || !audio.paused || document.hidden) return;
+  if (Date.now() - Number(localStorage.silentLoginAt || 0) < 10 * 60000) return; // не чаще раза в 10 минут
+  localStorage.silentLoginAt = Date.now();
+  redirectToGoogle(true);
+}
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) hiddenAt = Date.now();
+  else if (Date.now() - hiddenAt > 5 * 60000) setTimeout(renewLoginQuietly, 1500); // вернулись в приложение после перерыва
 });

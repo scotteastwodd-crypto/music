@@ -104,9 +104,12 @@ function oggToWebm(bytes) {
   const packets = oggPackets(bytes);
   const head = packets[0];
   if (!head || String.fromCharCode(...head.slice(0, 8)) !== 'OpusHead') throw new Error('Это не Opus');
+  return webmFromPackets(head, packets.slice(2).filter((p) => p.length));
+}
+
+function webmFromPackets(head, audioPackets) {
   const channels = head[9];
   const preSkip = head[10] | (head[11] << 8);
-  const audioPackets = packets.slice(2).filter((p) => p.length);
 
   // кластеры по ~5 секунд, у каждого блока время относительно начала кластера
   const clusters = [];
@@ -178,7 +181,7 @@ function jsonp(url) {
 // Обработка звука в браузере iPhone останавливает музыку при блокировке экрана.
 // Поэтому громкость, выравнивание и басс «вшиваем» в звук заранее, а играет обычный файл —
 // как любая музыка: в фоне, на заблокированном экране, с кнопками в шторке.
-const LONG_TRACK = 15 * 60; // длинные миксы не обрабатываем: не хватит памяти телефона
+const LONG_TRACK = 15 * 60; // длиннее — обрабатываем кусками (иначе не хватит памяти телефона)
 const rendered = new Map(); // готовый звук: «трек|настройки» → файл
 let renderedKey = ''; // какие настройки вшиты в то, что играет сейчас
 
@@ -204,7 +207,11 @@ async function renderSound(track, file) {
   let { total, key } = soundKey(track);
   if (rendered.has(key)) { renderedKey = key; return rendered.get(key); }
   const plain = await playableFile(file);
-  if ((track.duration || 0) > LONG_TRACK) return plain;
+  if ((track.duration || 0) > LONG_TRACK) {
+    // длинный микс сразу играет как есть, а басс и громкость включатся, когда куски будут готовы
+    if (!longJobs.has(key)) prepareLong(track, file, key);
+    return plain;
+  }
   const pcm = await new OfflineAudioContext(2, 1, 48000).decodeAudioData(await plain.arrayBuffer());
   if (!track.level) { // заодно измеряем громкость — пригодится и на других устройствах
     track.level = measure(pcm);
@@ -213,6 +220,15 @@ async function renderSound(track, file) {
   }
   if (Math.abs(total - 1) < 0.01 && !bass) { renderedKey = key; return plain; }
 
+  const out = toWav(await processPcm(pcm, total));
+  rendered.set(key, out);
+  while (rendered.size > 3) rendered.delete(rendered.keys().next().value); // держим в памяти не больше трёх
+  renderedKey = key;
+  return out;
+}
+
+// Громкость, басс и ограничитель — тот же звук, что на компьютере.
+async function processPcm(pcm, total) {
   const context = new OfflineAudioContext(pcm.numberOfChannels, pcm.length, pcm.sampleRate);
   const source = context.createBufferSource();
   source.buffer = pcm;
@@ -234,33 +250,39 @@ async function renderSound(track, file) {
   }
   chain.reduce((from, to) => from.connect(to), source).connect(context.destination);
   source.start();
-  const out = toWav(await context.startRendering());
-  rendered.set(key, out);
-  while (rendered.size > 3) rendered.delete(rendered.keys().next().value); // держим в памяти не больше трёх
-  renderedKey = key;
-  return out;
+  return context.startRendering();
 }
 
 // Звук → WAV 16 бит: его iPhone играет сам, без браузерной обработки.
 function toWav(buffer) {
-  const channels = buffer.numberOfChannels, length = buffer.length, rate = buffer.sampleRate;
-  const out = new DataView(new ArrayBuffer(44 + length * channels * 2));
+  return new Blob([wavHeader(buffer.numberOfChannels, buffer.length, buffer.sampleRate), pcm16(buffer)], { type: 'audio/wav' });
+}
+
+function wavHeader(channels, length, rate) {
+  const out = new DataView(new ArrayBuffer(44));
   const word = (at, s) => [...s].forEach((c, i) => out.setUint8(at + i, c.charCodeAt(0)));
   word(0, 'RIFF'); out.setUint32(4, 36 + length * channels * 2, true); word(8, 'WAVE'); word(12, 'fmt ');
   out.setUint32(16, 16, true); out.setUint16(20, 1, true); out.setUint16(22, channels, true);
   out.setUint32(24, rate, true); out.setUint32(28, rate * channels * 2, true); out.setUint16(32, channels * 2, true); out.setUint16(34, 16, true);
   word(36, 'data'); out.setUint32(40, length * channels * 2, true);
+  return out.buffer;
+}
+
+// Звук → 16 бит; from/count — какую часть взять.
+function pcm16(buffer, from = 0, count = buffer.length - from) {
+  const channels = buffer.numberOfChannels;
+  const out = new Int16Array(count * channels);
   const data = [...Array(channels)].map((_, c) => buffer.getChannelData(c));
-  let at = 44;
-  for (let i = 0; i < length; i++) {
+  let at = 0;
+  for (let i = from; i < from + count; i++) {
     for (let c = 0; c < channels; c++) {
       const v = Math.max(-1, Math.min(1, data[c][i]));
-      out.setInt16(at, v < 0 ? v * 0x8000 : v * 0x7fff, true);
-      at += 2;
+      out[at++] = v < 0 ? v * 0x8000 : v * 0x7fff;
     }
   }
-  return new Blob([out.buffer], { type: 'audio/wav' });
+  return out;
 }
+
 
 // Поменяли громкость или басс во время трека: пересчитываем звук и продолжаем с того же места.
 let reworking = null;
@@ -274,11 +296,7 @@ function iosApplyVolume() {
     if (!file || id !== current) return;
     const out = await sourceFor(id, file);
     if (id !== current) return;
-    const at = audio.currentTime, wasPlaying = !audio.paused;
-    if (audio.src.startsWith('blob:')) URL.revokeObjectURL(audio.src);
-    audio.src = URL.createObjectURL(out);
-    audio.currentTime = at;
-    if (wasPlaying) audio.play().catch(() => {});
+    swapSource(out, renderedKey);
   }, 400);
 }
 
@@ -331,4 +349,116 @@ if (IOS) {
     start = null;
     if (dx > 70 && dy < dx * 0.6) window.handleBack?.();
   }, { passive: true });
+}
+
+// ---------- длинные миксы кусками ----------
+// Целиком часовой микс в память телефона не влезет. Режем его на куски по минуте,
+// каждый распаковываем, обрабатываем и сразу сжимаем обратно в 16 бит — в памяти держится только один кусок.
+// На стыках берём полсекунды «разгона» из предыдущего куска, чтобы не было щелчков.
+const longJobs = new Set();
+const PIECE = 48000 * 60; // минута
+const WARM = 24000; // полсекунды перед куском
+
+async function prepareLong(track, file, key) {
+  longJobs.add(key);
+  try {
+    const start = new Uint8Array(await file.slice(0, 64).arrayBuffer());
+    if (String.fromCharCode(...start.slice(0, 4)) !== 'OggS') return; // кусками умеем только наши сжатые треки
+    const packets = oggPackets(new Uint8Array(await file.arrayBuffer()));
+    const head = packets[0];
+    const audioPackets = packets.slice(2).filter((p) => p.length);
+    const sizes = audioPackets.map(opusSamples);
+    const preSkip = head[10] | (head[11] << 8);
+    const noSkip = head.slice();
+    noSkip[10] = 0; noSkip[11] = 0;
+
+    // куски: [первый пакет с разгоном, первый «свой» пакет, конец]
+    const pieces = [];
+    for (let i = 0, filled = 0, begin = 0; i < audioPackets.length; i++) {
+      filled += sizes[i];
+      if (filled >= PIECE || i === audioPackets.length - 1) {
+        let warm = begin, got = 0;
+        while (warm > 0 && got < WARM) got += sizes[--warm];
+        pieces.push({ warm, begin, end: i + 1 });
+        begin = i + 1;
+        filled = 0;
+      }
+    }
+    const decodePiece = async ({ warm, begin, end }, first) => {
+      const webm = webmFromPackets(first ? head : noSkip, audioPackets.slice(warm, end));
+      const pcm = await new OfflineAudioContext(2, 1, 48000).decodeAudioData(await webm.arrayBuffer());
+      let own = sizes.slice(begin, end).reduce((s, n) => s + n, 0) - (first ? preSkip : 0);
+      own = Math.min(own, pcm.length);
+      return { pcm, from: pcm.length - own, own };
+    };
+
+    // 1) громкость трека, если ещё не измерена
+    if (!track.level) {
+      let power = 0, blocks = 0, peak = 0;
+      for (const [n, piece] of pieces.entries()) {
+        const { pcm, from, own } = await decodePiece(piece, n === 0);
+        const part = measurePart(pcm, from, own);
+        power += part.power; blocks += part.blocks; peak = Math.max(peak, part.peak);
+      }
+      track.level = { db: blocks ? 10 * Math.log10(power / blocks) : TARGET_DB, peak: peak || 1 };
+      if (byId(track.id) === track) await done(store('tracks', 'readwrite').put(track));
+    }
+    const { total, key: wanted } = soundKey(track);
+    if (Math.abs(total - 1) < 0.01 && !bass) return;
+
+    // 2) обработка по кускам
+    const parts = [];
+    let length = 0;
+    for (const [n, piece] of pieces.entries()) {
+      if (current !== track.id) return; // переключили трек — бросаем
+      const { pcm, from, own } = await decodePiece(piece, n === 0);
+      const done16 = pcm16(await processPcm(pcm, total), from, own);
+      parts.push(new Blob([done16])); // кусок уходит из памяти страницы
+      length += own;
+    }
+    const out = new Blob([wavHeader(2, length, 48000), ...parts], { type: 'audio/wav' });
+    for (const k of [...rendered.keys()]) rendered.delete(k); // большой файл — остальное выбрасываем
+    rendered.set(wanted, out);
+    if (current === track.id && soundKey(track).key === wanted) swapSource(out, wanted);
+  } catch (e) {
+    console.warn('Длинный трек не обработался, играет как есть', e);
+  } finally {
+    longJobs.delete(key);
+  }
+}
+
+// Средняя громкость куска (как measure, но для части записи и с суммами, чтобы сложить куски).
+function measurePart(buffer, from, count) {
+  const size = 19200; // 0,4 с
+  const channels = [...Array(buffer.numberOfChannels)].map((_, i) => buffer.getChannelData(i));
+  let power = 0, blocks = 0, peak = 0;
+  for (let at = from; at < from + count; at += size) {
+    const end = Math.min(at + size, from + count);
+    let sum = 0;
+    for (const data of channels) {
+      for (let i = at; i < end; i++) {
+        const v = data[i];
+        sum += v * v;
+        if (Math.abs(v) > peak) peak = Math.abs(v);
+      }
+    }
+    sum /= (end - at) * channels.length;
+    if (sum > 1e-5) { power += sum; blocks++; }
+  }
+  return { power, blocks, peak };
+}
+
+// Подменяет звук у играющего трека, не сбивая место.
+function swapSource(out, key) {
+  const at = audio.currentTime, wasPlaying = !audio.paused;
+  if (audio.src.startsWith('blob:')) URL.revokeObjectURL(audio.src);
+  audio.src = URL.createObjectURL(out);
+  audio.currentTime = at;
+  renderedKey = key;
+  if (wasPlaying) audio.play().catch(() => {});
+}
+
+// Музыка на iPhone не глохнет от беззвучного режима и ведёт себя как плеер, а не как звук игры.
+if (IOS && navigator.audioSession) {
+  try { navigator.audioSession.type = 'playback'; } catch { /* старый iOS */ }
 }

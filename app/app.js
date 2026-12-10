@@ -1209,7 +1209,10 @@ document.addEventListener('drop', (e) => {
     } else if (!window.desktop && sessionStorage.syncAfterLogin && signedIn()) {
       sessionStorage.syncAfterLogin = ''; // вернулись со страницы входа Google — доделываем синхронизацию
       syncNow();
-    } else scheduleSync(1500);
+    } else {
+      scheduleSync(1500);
+      setTimeout(renewLoginQuietly, 2500); // iPhone: продлеваем вход, пока музыка не играет
+    }
   } catch (e) {
     console.error(e);
     toast('Не удалось открыть хранилище браузера');

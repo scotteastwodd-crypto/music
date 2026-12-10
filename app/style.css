@@ -355,3 +355,4 @@ section > .sub, .cover-tools .sub, .stats + .switch { white-space: normal; overf
 .ios-hint ol { margin: 0; padding-left: 20px; display: grid; gap: 4px; line-height: 1.4; }
 .ios-hint .sub { white-space: normal; }
 .ios-hint .pill { justify-self: start; }
+.google-why .ios-note { color: var(--text, #fff); opacity: .85; }
