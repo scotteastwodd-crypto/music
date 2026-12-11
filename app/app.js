@@ -887,14 +887,14 @@ function overlayControls() {
     .map(([value, text]) => el('option', { value, textContent: `Показывать: ${text}` })));
   time.value = String(overlaySeconds());
   time.onchange = () => { localStorage.overlayTime = time.value; mediaKey = ''; updateMedia(true); };
-  const games = el('select', { className: 'pill' }, ...[['show', 'В полноэкранных играх: показывать'], ['hide', 'В полноэкранных играх: не показывать']]
+  const games = el('select', { className: 'pill' }, ...[['auto', 'В играх: само (рекомендуется)'], ['show', 'В играх: всегда показывать'], ['hide', 'В играх: никогда не показывать']]
     .map(([value, text]) => el('option', { value, textContent: text })));
-  games.value = localStorage.overlayGames === 'hide' ? 'hide' : 'show';
+  games.value = ['show', 'hide'].includes(localStorage.overlayGames) ? localStorage.overlayGames : 'auto';
   games.onchange = () => { localStorage.overlayGames = games.value; mediaKey = ''; updateMedia(true); };
   const keys = el('label', { className: 'switch' }, Object.assign(el('input', { type: 'checkbox' }), {
     checked: fKeys(), onchange: (e) => { localStorage.fKeys = e.target.checked ? '1' : '0'; window.desktop?.hotkeys?.(e.target.checked); },
   }), el('span', { textContent: 'Fn+F7 — пауза, Fn+F8 — следующий, Fn+F6 — прошлый (работают везде, даже в игре)' }));
-  return el('div', {}, el('div', { className: 'row-pills' }, select, time, games), keys, el('div', { className: 'sub', textContent: 'Когда окно программы свёрнуто или за другими окнами, при смене трека и паузе в углу экрана появляется плашка с кнопками — поверх всех окон и игр в оконном или «безрамочном» режиме. Игру она не сворачивает и фокус не забирает. Если в какой-то игре мешает — можно запретить показ в играх. Наведи мышь — не исчезнет.' }));
+  return el('div', {}, el('div', { className: 'row-pills' }, select, time, games), keys, el('div', { className: 'sub', textContent: 'Когда окно программы свёрнуто или за другими окнами, при смене трека и паузе в углу экрана появляется плашка с кнопками — поверх всех окон и игр в оконном или «безрамочном» режиме. В «безрамочных» и оконных играх она появляется поверх. В настоящем полноэкранном режиме игры («Exclusive fullscreen») Windows сворачивает игру от любого окна поверх неё, поэтому там плашка не показывается: поставь в игре «оконный без рамки». Наведи мышь — не исчезнет.' }));
 }
 
 
