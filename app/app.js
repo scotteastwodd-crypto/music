@@ -887,10 +887,14 @@ function overlayControls() {
     .map(([value, text]) => el('option', { value, textContent: `Показывать: ${text}` })));
   time.value = String(overlaySeconds());
   time.onchange = () => { localStorage.overlayTime = time.value; mediaKey = ''; updateMedia(true); };
+  const games = el('select', { className: 'pill' }, ...[['hide', 'В полноэкранных играх: не показывать'], ['show', 'В полноэкранных играх: показывать']]
+    .map(([value, text]) => el('option', { value, textContent: text })));
+  games.value = localStorage.overlayGames === 'show' ? 'show' : 'hide';
+  games.onchange = () => { localStorage.overlayGames = games.value; mediaKey = ''; updateMedia(true); };
   const keys = el('label', { className: 'switch' }, Object.assign(el('input', { type: 'checkbox' }), {
     checked: fKeys(), onchange: (e) => { localStorage.fKeys = e.target.checked ? '1' : '0'; window.desktop?.hotkeys?.(e.target.checked); },
   }), el('span', { textContent: 'Fn+F7 — пауза, Fn+F8 — следующий, Fn+F6 — прошлый (работают везде, даже в игре)' }));
-  return el('div', {}, el('div', { className: 'row-pills' }, select, time), keys, el('div', { className: 'sub', textContent: 'Когда окно программы свёрнуто или за другими окнами, при смене трека и паузе в углу экрана появляется плашка с кнопками — поверх всех окон и игр (в оконном или «безрамочном» режиме игры). Наведи мышь — не исчезнет.' }));
+  return el('div', {}, el('div', { className: 'row-pills' }, select, time, games), keys, el('div', { className: 'sub', textContent: 'Когда окно программы свёрнуто или за другими окнами, при смене трека и паузе в углу экрана появляется плашка с кнопками — поверх всех окон и игр в оконном или «безрамочном» режиме. В настоящем полноэкранном режиме игры плашка не показывается: окно поверх такой игры сворачивает её. Наведи мышь — не исчезнет.' }));
 }
 
 
