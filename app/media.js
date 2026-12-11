@@ -65,7 +65,7 @@ function updateTaskbar() {
   const track = byId(current);
   if (!track) return;
   const state = {
-    id: track.id, title: track.title, artist: track.artist, playing: !audio.paused, corner: overlayCorner(), showFor: overlaySeconds(), games: localStorage.overlayGames === 'show' ? 'show' : 'hide',
+    id: track.id, title: track.title, artist: track.artist, playing: !audio.paused, corner: overlayCorner(), showFor: overlaySeconds(), games: localStorage.overlayGames === 'hide' ? 'hide' : 'show',
     theme: overlayTheme(),
   };
   const key = JSON.stringify(state);
