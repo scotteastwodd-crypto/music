@@ -42,11 +42,31 @@ async function sendMedia(force) {
 // программа для Windows: кнопки на панели задач и миниплеер в углу экрана
 const overlayCorner = () => localStorage.overlay || 'top-left';
 const overlaySeconds = () => Number(localStorage.overlayTime) || 6;
+// Цвета текущей темы: плашка в углу выглядит так же, как само приложение
+function overlayTheme() {
+  const root = document.documentElement;
+  const probe = (prop, value) => {
+    const node = document.createElement('i');
+    node.style.cssText = `position:fixed;visibility:hidden;${prop}:${value}`;
+    document.body.append(node);
+    const result = getComputedStyle(node)[prop === 'color' ? 'color' : 'backgroundColor'];
+    node.remove();
+    return result;
+  };
+  const backdrop = theme() === 'classic' ? probe('background-color', 'var(--panel)') : probe('background-color', 'var(--player)');
+  const under = getComputedStyle(document.querySelector('#backdrop') || root).backgroundColor;
+  return {
+    name: theme(), bg: backdrop, under,
+    accent: probe('color', 'var(--accent)'), muted: probe('color', 'var(--muted)'),
+  };
+}
+
 function updateTaskbar() {
   const track = byId(current);
   if (!track) return;
   const state = {
     id: track.id, title: track.title, artist: track.artist, playing: !audio.paused, corner: overlayCorner(), showFor: overlaySeconds(),
+    theme: overlayTheme(),
   };
   const key = JSON.stringify(state);
   if (key === mediaKey) return;
