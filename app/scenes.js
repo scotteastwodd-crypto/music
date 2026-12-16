@@ -99,6 +99,79 @@ function drawSparkles(c, list, t, tint = '255,255,255') {
   c.globalAlpha = 1;
 }
 
+// ---------- шёпот роз ----------
+function drawPetal(c, p) {
+  c.save();
+  c.translate(p.x, p.y);
+  c.rotate(p.rot);
+  c.scale(0.25 + 0.75 * Math.abs(Math.cos(p.flip)), 1);
+  const s = p.size;
+  const g = c.createLinearGradient(0, -s, 0, s);
+  g.addColorStop(0, '#fff8fc');
+  g.addColorStop(0.45, p.tint);
+  g.addColorStop(1, '#6f5a86');
+  c.shadowColor = 'rgba(255,215,240,.65)';
+  c.shadowBlur = s * 0.7;
+  c.fillStyle = g;
+  c.beginPath();
+  c.moveTo(0, s);
+  c.bezierCurveTo(s * 0.95, s * 0.45, s * 0.75, -s * 0.85, 0, -s);
+  c.bezierCurveTo(-s * 0.75, -s * 0.85, -s * 0.95, s * 0.45, 0, s);
+  c.fill();
+  c.shadowBlur = 0;
+  c.strokeStyle = 'rgba(255,255,255,.55)';
+  c.lineWidth = Math.max(1, s * 0.06);
+  c.beginPath();
+  c.moveTo(0, s * 0.85);
+  c.quadraticCurveTo(s * 0.18, 0, -s * 0.1, -s * 0.7);
+  c.stroke();
+  c.restore();
+}
+
+SCENES.roses = () => {
+  let petals = [], dust = [], stars = [];
+  const tints = ['#efc9df', '#e6bfe6', '#f3d6e4', '#d9c3f0'];
+  const petal = (w, h, anywhere) => ({
+    x: R(-0.1 * w, w), y: anywhere ? R(-h * 0.1, h) : R(-h * 0.25, -40),
+    size: R(10, 26) * (w < 760 ? 0.9 : 1.2), rot: R(0, TAU), spin: R(-0.8, 0.8),
+    flip: R(0, TAU), flipSpeed: R(0.8, 2.2), vx: R(8, 30), vy: R(18, 42), sway: R(0, TAU),
+    tint: tints[Math.floor(R(0, tints.length))],
+  });
+  let W = 0, H = 0;
+  return {
+    resize(w, h) {
+      W = w; H = h;
+      petals = Array.from({ length: w < 760 ? 10 : 16 }, () => petal(w, h, true));
+      dust = Array.from({ length: w < 760 ? 40 : 70 }, () => ({ x: R(0, w), y: R(0, h), r: R(0.6, 2), vy: R(-14, -4), vx: R(-4, 6), phase: R(0, TAU) }));
+      stars = sparkles(w < 760 ? 45 : 90, w, h);
+    },
+    draw(c, w, h, t, dt) {
+      const bg = c.createRadialGradient(w * 0.6, h * 0.35, 0, w * 0.6, h * 0.35, Math.max(w, h) * 0.85);
+      bg.addColorStop(0, '#3a3150');
+      bg.addColorStop(0.5, '#1d1829');
+      bg.addColorStop(1, '#0b0a10');
+      c.fillStyle = bg;
+      c.fillRect(0, 0, w, h);
+      drawSparkles(c, stars, t, '235,225,255');
+      for (const d of dust) {
+        d.x += (d.vx + Math.sin(t + d.phase) * 6) * dt;
+        d.y += d.vy * dt;
+        if (d.y < -5) { d.y = h + 5; d.x = R(0, w); }
+        glowDot(c, d.x, d.y, d.r * 4, 'rgba(255,230,245,A)', 0.5 + 0.4 * Math.sin(t * 2 + d.phase));
+      }
+      for (const p of petals) {
+        p.sway += dt;
+        p.x += (p.vx + Math.sin(p.sway * 0.9) * 22) * dt;
+        p.y += p.vy * dt;
+        p.rot += p.spin * dt;
+        p.flip += p.flipSpeed * dt;
+        if (p.y - p.size > H || p.x - p.size > W) Object.assign(p, petal(W, H, false));
+        drawPetal(c, p);
+      }
+    },
+  };
+};
+
 // ---------- владыка на троне ----------
 // Оригинальный персонаж: рогатый владыка в плаще на готическом троне. Дышит, моргает, глаза светятся.
 SCENES.throne = () => {
