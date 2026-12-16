@@ -216,16 +216,20 @@ async function addFiles(fileList) {
         const tags = await readTags(file).catch(() => ({}));
         const base = cleanName(file.name.replace(/\.[^.]+$/, ''));
         const name = noTrackNumber(base) || base;
-        const [first, ...rest] = name.split(' - ');
         const video = isVideo(file);
         if (video || worthCompressing(file, duration, tags.cover?.size)) toast(`${video ? 'Достаю звук из видео' : 'Сжимаю'}: ${file.name}`);
         const stored = video ? await videoToAudio(file) : await shrink(file, duration, tags.cover?.size);
         if (!stored) { failed++; continue; }
+        const own = realArtist(tags.artist) || realArtist(file.meta?.artist);
+        const fromFile = splitName(name, own);
+        const tagTitle = stripName(tags.title) || stripName(file.meta?.title);
+        const named = tagTitle ? splitName(tagTitle, own) : fromFile;
+        named.artist ||= fromFile.artist || 'Неизвестный исполнитель';
         track = {
           compressed: stored !== file, storedSize: stored.size,
           id: crypto.randomUUID(),
-          title: stripName(tags.title) || stripName(file.meta?.title) || (rest.length ? rest.join(' - ') : name),
-          artist: stripName(tags.artist) || stripName(file.meta?.artist) || (rest.length ? first : 'Неизвестный исполнитель'),
+          title: named.title,
+          artist: named.artist,
           cover: tags.cover || null,
           duration, fileName: file.name, size: file.size, liked: false, ...(video && { video: true }), added: Date.now() + added,
           ...(stored.level && { level: stored.level }),

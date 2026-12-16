@@ -26,17 +26,30 @@ function stripName(text) {
 // название пустым оставить нельзя: тогда не трогаем
 const cleanName = (text) => stripName(text) || String(text || '').trim();
 
+// «Исполнитель - Название», «Исполнитель — Название», «Исполнитель -Название».
+// Дефис без пробелов не делит: «Jay-Z», «Т-Фест».
+const SPLIT = /\s+[-–—]+\s*|\s*[-–—]+\s+|\s*[–—]+\s*/;
+const realArtist = (s) => {
+  const name = stripName(s);
+  return /^(?:<unknown>|unknown(?: artist)?|неизвестн(?:ый|ен)(?: исполнитель)?)$/i.test(name) ? '' : name;
+};
+function splitName(title, artist) {
+  const cut = SPLIT.exec(title);
+  if (cut && cut.index > 0) {
+    const first = title.slice(0, cut.index).trim();
+    const rest = title.slice(cut.index + cut[0].length).trim();
+    // исполнитель неизвестен или записан ещё и в названии
+    if (first && rest && !/^\d+$/.test(first) && (!artist || artist.toLowerCase() === first.toLowerCase())) return { title: rest, artist: first };
+  }
+  return { title, artist };
+}
+
 // Что стало бы с треком после очистки. null — и так чисто.
 function cleanedTrack(t) {
-  let title = cleanName(t.title);
-  let artist = unknownArtist(t) ? t.artist : stripName(t.artist) || 'Неизвестный исполнитель';
-  // «Исполнитель - Название» целиком в названии
-  const parts = title.split(/\s+[-–—]\s+/);
-  if (unknownArtist({ artist }) && parts.length > 1 && !/^\d+$/.test(parts[0])) {
-    artist = parts[0];
-    title = parts.slice(1).join(' - ');
-  }
-  return title === t.title && artist === t.artist ? null : { title, artist };
+  const known = unknownArtist(t) ? '' : realArtist(t.artist);
+  const next = splitName(cleanName(t.title), known);
+  next.artist ||= 'Неизвестный исполнитель';
+  return next.title === t.title && next.artist === t.artist ? null : next;
 }
 
 async function cleanAllNames() {
