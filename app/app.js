@@ -914,6 +914,7 @@ function settingsScreen() {
     section('Тема', themePicker()),
     storageSection(),
     section('Воспроизведение', autoplaySwitch()),
+    !touchPhone() && section('Управление', keysHelp()),
     section('Звук', normalizeSwitch(), bassSelect(), !IOS && crossfadeSelect(), eqControls(),
       el('div', { className: 'sub', textContent: 'Басс поднимает низкие частоты у всех треков. Усиление громкости выбирается в плеере.'
         + (IOS ? ' На iPhone звук готовится перед включением трека, поэтому смена режима слышна через секунду.' : '') })),
