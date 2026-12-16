@@ -1,5 +1,5 @@
 'use strict';
-// Живые фоны, нарисованные кодом: вороны под луной, лепестки роз, бабочка и владыка на троне.
+// Живые фоны, нарисованные кодом. Подробные сцены и общие детали — ещё и в scenes-hd.js.
 // Каждая сцена — набор частиц и фигур, которые перерисовываются на холсте позади интерфейса.
 
 const R = (from, to) => from + Math.random() * (to - from);
@@ -99,309 +99,10 @@ function drawSparkles(c, list, t, tint = '255,255,255') {
   c.globalAlpha = 1;
 }
 
-// ---------- вороны под луной ----------
-function drawRaven(c, x, y, size, phase, dir, color, open) {
-  c.save();
-  c.translate(x, y);
-  c.scale(dir * size / 20, size / 20);
-  c.fillStyle = color;
-  const flap = Math.sin(phase) * open;
-  const wingShape = (lift, shift) => {
-    const tipY = -lift * 17;
-    const tipX = -3 - Math.abs(lift) * 3 + shift;
-    c.beginPath();
-    c.moveTo(4, -1.5);
-    c.quadraticCurveTo(3, tipY * 0.6, tipX + 3, tipY);
-    c.lineTo(tipX - 1, tipY * 0.92);
-    c.lineTo(tipX + 1, tipY * 0.8);
-    c.lineTo(tipX - 3, tipY * 0.7);
-    c.lineTo(tipX - 1, tipY * 0.56);
-    c.lineTo(tipX - 4, tipY * 0.45);
-    c.quadraticCurveTo(-6, tipY * 0.15, -5, -0.5);
-    c.closePath();
-    c.fill();
-  };
-  c.globalAlpha *= 0.75;
-  wingShape(Math.sin(phase - 0.35) * open * 0.85, 2); // дальнее крыло
-  c.globalAlpha /= 0.75;
-  c.beginPath();
-  c.ellipse(0, 0, 10, 3.4, -0.06, 0, TAU);
-  c.fill();
-  c.beginPath();
-  c.arc(9, -1.6, 2.8, 0, TAU);
-  c.fill();
-  c.beginPath();
-  c.moveTo(11, -2.6);
-  c.lineTo(16, -1);
-  c.lineTo(11, 0);
-  c.fill();
-  c.beginPath();
-  c.moveTo(-8, -1.2);
-  c.lineTo(-16, -4.5);
-  c.lineTo(-14.5, -0.5);
-  c.lineTo(-17, 2.5);
-  c.lineTo(-8, 1.8);
-  c.fill();
-  wingShape(flap, 0);
-  c.restore();
-}
-
-SCENES.ravens = () => {
-  let W = 0, H = 0;
-  const moon = {};
-  let craters = [], clouds = [], birds = [], stars = [];
-  const bird = (anywhere) => {
-    const depth = R(0.35, 1);
-    const orbit = Math.random() < 0.4;
-    const dir = Math.random() < 0.5 ? 1 : -1;
-    return {
-      depth, orbit, dir,
-      x: anywhere ? R(0, W) : dir > 0 ? -60 : W + 60,
-      y: R(H * 0.06, H * 0.8),
-      angle: R(0, TAU), radius: R(1.25, 2.3), turn: R(0.12, 0.28) * (Math.random() < 0.5 ? 1 : -1),
-      speed: R(45, 95) * depth, phase: R(0, TAU), beat: R(6, 9), wobble: R(0, TAU),
-      size: 14 + 32 * depth,
-    };
-  };
-  return {
-    resize(w, h) {
-      W = w; H = h;
-      moon.r = Math.min(w, h) * (w < 760 ? 0.26 : 0.2);
-      moon.x = w * (w < 760 ? 0.6 : 0.68);
-      moon.y = h * 0.3;
-      craters = Array.from({ length: 11 }, () => ({ a: R(0, TAU), d: R(0, 0.78), r: R(0.05, 0.17), o: R(0.06, 0.16) }));
-      clouds = Array.from({ length: 7 }, () => ({ x: R(0, w), y: R(h * 0.2, h * 1.05), r: R(h * 0.25, h * 0.55), speed: R(5, 14) * (Math.random() < 0.5 ? 1 : -1), o: R(0.18, 0.4) }));
-      birds = Array.from({ length: w < 760 ? 10 : 17 }, () => bird(true)).sort((a, b) => a.depth - b.depth);
-      stars = sparkles(w < 760 ? 40 : 80, w, h * 0.7);
-    },
-    draw(c, w, h, t, dt) {
-      const sky = c.createLinearGradient(0, 0, 0, h);
-      sky.addColorStop(0, '#0a0e15');
-      sky.addColorStop(0.55, '#1c2531');
-      sky.addColorStop(1, '#090b0f');
-      c.fillStyle = sky;
-      c.fillRect(0, 0, w, h);
-      drawSparkles(c, stars, t, '190,205,225');
-
-      const { x, y, r } = moon;
-      glowDot(c, x, y, r * 2.8, 'rgba(190,210,230,A)', 0.3);
-      const disk = c.createRadialGradient(x - r * 0.35, y - r * 0.35, r * 0.1, x, y, r);
-      disk.addColorStop(0, '#eef2f5');
-      disk.addColorStop(0.6, '#bcc7cf');
-      disk.addColorStop(1, '#7c8994');
-      c.fillStyle = disk;
-      c.beginPath();
-      c.arc(x, y, r, 0, TAU);
-      c.fill();
-      for (const k of craters) {
-        c.fillStyle = `rgba(70,82,95,${k.o})`;
-        c.beginPath();
-        c.arc(x + Math.cos(k.a) * k.d * r, y + Math.sin(k.a) * k.d * r, k.r * r, 0, TAU);
-        c.fill();
-      }
-
-      for (const cloud of clouds) {
-        cloud.x += cloud.speed * dt;
-        if (cloud.x - cloud.r > w) cloud.x = -cloud.r;
-        if (cloud.x + cloud.r < 0) cloud.x = w + cloud.r;
-        glowDot(c, cloud.x, cloud.y, cloud.r, 'rgba(120,135,150,A)', cloud.o * 0.5);
-      }
-
-      for (const b of birds) {
-        b.phase += b.beat * dt;
-        b.wobble += dt;
-        let dir = b.dir;
-        if (b.orbit) {
-          b.angle += b.turn * dt;
-          b.x = x + Math.cos(b.angle) * r * b.radius;
-          b.y = y + Math.sin(b.angle) * r * b.radius * 0.5 + Math.sin(b.wobble) * 6;
-          dir = -Math.sin(b.angle) * Math.sign(b.turn) > 0 ? 1 : -1;
-        } else {
-          b.x += b.dir * b.speed * dt;
-          b.y += Math.sin(b.wobble * 0.7) * 10 * dt;
-          if (b.x < -80 || b.x > w + 80) Object.assign(b, bird(false), { depth: b.depth, size: b.size, speed: b.speed });
-        }
-        const gliding = Math.sin(b.wobble * 0.4 + b.angle) > 0.55;
-        const shade = Math.round(8 + (1 - b.depth) * 40);
-        c.globalAlpha = 0.55 + b.depth * 0.45;
-        drawRaven(c, b.x, b.y, b.size, b.phase, dir, `rgb(${shade},${shade + 4},${shade + 9})`, gliding ? 0.25 : 1);
-        c.globalAlpha = 1;
-      }
-      const shadow = c.createLinearGradient(0, h * 0.75, 0, h);
-      shadow.addColorStop(0, 'rgba(5,6,8,0)');
-      shadow.addColorStop(1, 'rgba(5,6,8,.85)');
-      c.fillStyle = shadow;
-      c.fillRect(0, h * 0.75, w, h * 0.25);
-    },
-  };
-};
-
-// ---------- шёпот роз ----------
-function drawPetal(c, p) {
-  c.save();
-  c.translate(p.x, p.y);
-  c.rotate(p.rot);
-  c.scale(0.25 + 0.75 * Math.abs(Math.cos(p.flip)), 1);
-  const s = p.size;
-  const g = c.createLinearGradient(0, -s, 0, s);
-  g.addColorStop(0, '#fff8fc');
-  g.addColorStop(0.45, p.tint);
-  g.addColorStop(1, '#6f5a86');
-  c.shadowColor = 'rgba(255,215,240,.65)';
-  c.shadowBlur = s * 0.7;
-  c.fillStyle = g;
-  c.beginPath();
-  c.moveTo(0, s);
-  c.bezierCurveTo(s * 0.95, s * 0.45, s * 0.75, -s * 0.85, 0, -s);
-  c.bezierCurveTo(-s * 0.75, -s * 0.85, -s * 0.95, s * 0.45, 0, s);
-  c.fill();
-  c.shadowBlur = 0;
-  c.strokeStyle = 'rgba(255,255,255,.55)';
-  c.lineWidth = Math.max(1, s * 0.06);
-  c.beginPath();
-  c.moveTo(0, s * 0.85);
-  c.quadraticCurveTo(s * 0.18, 0, -s * 0.1, -s * 0.7);
-  c.stroke();
-  c.restore();
-}
-
-SCENES.roses = () => {
-  let petals = [], dust = [], stars = [];
-  const tints = ['#efc9df', '#e6bfe6', '#f3d6e4', '#d9c3f0'];
-  const petal = (w, h, anywhere) => ({
-    x: R(-0.1 * w, w), y: anywhere ? R(-h * 0.1, h) : R(-h * 0.25, -40),
-    size: R(10, 26) * (w < 760 ? 0.9 : 1.2), rot: R(0, TAU), spin: R(-0.8, 0.8),
-    flip: R(0, TAU), flipSpeed: R(0.8, 2.2), vx: R(8, 30), vy: R(18, 42), sway: R(0, TAU),
-    tint: tints[Math.floor(R(0, tints.length))],
-  });
-  let W = 0, H = 0;
-  return {
-    resize(w, h) {
-      W = w; H = h;
-      petals = Array.from({ length: w < 760 ? 10 : 16 }, () => petal(w, h, true));
-      dust = Array.from({ length: w < 760 ? 40 : 70 }, () => ({ x: R(0, w), y: R(0, h), r: R(0.6, 2), vy: R(-14, -4), vx: R(-4, 6), phase: R(0, TAU) }));
-      stars = sparkles(w < 760 ? 45 : 90, w, h);
-    },
-    draw(c, w, h, t, dt) {
-      const bg = c.createRadialGradient(w * 0.6, h * 0.35, 0, w * 0.6, h * 0.35, Math.max(w, h) * 0.85);
-      bg.addColorStop(0, '#3a3150');
-      bg.addColorStop(0.5, '#1d1829');
-      bg.addColorStop(1, '#0b0a10');
-      c.fillStyle = bg;
-      c.fillRect(0, 0, w, h);
-      drawSparkles(c, stars, t, '235,225,255');
-      for (const d of dust) {
-        d.x += (d.vx + Math.sin(t + d.phase) * 6) * dt;
-        d.y += d.vy * dt;
-        if (d.y < -5) { d.y = h + 5; d.x = R(0, w); }
-        glowDot(c, d.x, d.y, d.r * 4, 'rgba(255,230,245,A)', 0.5 + 0.4 * Math.sin(t * 2 + d.phase));
-      }
-      for (const p of petals) {
-        p.sway += dt;
-        p.x += (p.vx + Math.sin(p.sway * 0.9) * 22) * dt;
-        p.y += p.vy * dt;
-        p.rot += p.spin * dt;
-        p.flip += p.flipSpeed * dt;
-        if (p.y - p.size > H || p.x - p.size > W) Object.assign(p, petal(W, H, false));
-        drawPetal(c, p);
-      }
-    },
-  };
-};
-
-// ---------- хрупкие крылья ----------
-function drawButterfly(c, x, y, size, open, tilt, alpha) {
-  c.save();
-  c.translate(x, y);
-  c.rotate(tilt);
-  c.globalAlpha = alpha;
-  const g = c.createRadialGradient(0, 0, size * 0.05, 0, 0, size * 1.1);
-  g.addColorStop(0, '#ffffff');
-  g.addColorStop(0.35, '#fbf3d2');
-  g.addColorStop(0.75, 'rgba(215,205,255,.75)');
-  g.addColorStop(1, 'rgba(180,170,255,.2)');
-  c.shadowColor = 'rgba(235,228,255,.9)';
-  c.shadowBlur = size * 0.45;
-  c.fillStyle = g;
-  for (const side of [1, -1]) {
-    c.save();
-    c.scale(side * open, 1);
-    c.beginPath();
-    c.moveTo(0, -size * 0.05);
-    c.bezierCurveTo(size * 0.5, -size * 0.95, size * 1.2, -size * 0.8, size * 0.98, -size * 0.25);
-    c.bezierCurveTo(size * 0.88, -size * 0.02, size * 0.4, size * 0.05, 0, size * 0.02);
-    c.fill();
-    c.beginPath();
-    c.moveTo(0, size * 0.02);
-    c.bezierCurveTo(size * 0.58, size * 0.05, size * 0.78, size * 0.58, size * 0.46, size * 0.74);
-    c.bezierCurveTo(size * 0.25, size * 0.84, size * 0.08, size * 0.46, 0, size * 0.1);
-    c.fill();
-    c.restore();
-  }
-  c.shadowBlur = 0;
-  c.fillStyle = '#3d3a4a';
-  c.beginPath();
-  c.ellipse(0, size * 0.05, size * 0.05, size * 0.38, 0, 0, TAU);
-  c.fill();
-  c.strokeStyle = 'rgba(230,225,255,.8)';
-  c.lineWidth = Math.max(1, size * 0.02);
-  for (const side of [1, -1]) {
-    c.beginPath();
-    c.moveTo(0, -size * 0.3);
-    c.quadraticCurveTo(side * size * 0.12, -size * 0.6, side * size * 0.25, -size * 0.7);
-    c.stroke();
-  }
-  c.restore();
-}
-
-SCENES.butterfly = () => {
-  let stars = [], trail = [], small = [];
-  return {
-    resize(w, h) {
-      stars = sparkles(w < 760 ? 45 : 90, w, h);
-      trail = [];
-      small = [0, 1].map((i) => ({ phase: R(0, TAU), speed: R(0.15, 0.25), scale: R(0.3, 0.45), seed: i * 2.4 }));
-    },
-    draw(c, w, h, t, dt) {
-      const bg = c.createRadialGradient(w * 0.5, h * 0.45, 0, w * 0.5, h * 0.45, Math.max(w, h) * 0.8);
-      bg.addColorStop(0, '#2a2836');
-      bg.addColorStop(0.6, '#14131b');
-      bg.addColorStop(1, '#08080c');
-      c.fillStyle = bg;
-      c.fillRect(0, 0, w, h);
-      drawSparkles(c, stars, t, '235,230,255');
-
-      const size = Math.min(w, h) * (w < 760 ? 0.16 : 0.12);
-      const path = (k, phase) => ({
-        x: w * (0.5 + 0.33 * Math.sin(t * 0.21 * k + phase)),
-        y: h * (0.45 + 0.24 * Math.sin(t * 0.34 * k + 1 + phase)),
-      });
-      const now = path(1, 0);
-      const ahead = path(1, 0.05);
-      const tilt = Math.max(-0.5, Math.min(0.5, (ahead.x - now.x) * 0.02));
-      if (Math.random() < 0.55) {
-        for (let i = 0; i < 1; i++) trail.push({ x: now.x + R(-size * 0.4, size * 0.4), y: now.y + R(-size * 0.2, size * 0.4), vx: R(-12, 12), vy: R(10, 40), life: 1, r: R(0.8, 2.6) });
-      }
-      trail = trail.filter((p) => (p.life -= dt * 0.45) > 0);
-      for (const p of trail) {
-        p.x += p.vx * dt;
-        p.y += p.vy * dt;
-        glowDot(c, p.x, p.y, p.r * 3, 'rgba(250,245,220,A)', p.life * 0.75);
-      }
-      for (const b of small) {
-        const at = path(b.speed * 4, b.seed);
-        drawButterfly(c, w - at.x, h - at.y, size * b.scale, 0.2 + 0.8 * Math.abs(Math.cos(t * 7 + b.phase)), 0, 0.35);
-      }
-      glowDot(c, now.x, now.y, size * 2.2, 'rgba(240,235,255,A)', 0.22);
-      drawButterfly(c, now.x, now.y, size, 0.18 + 0.82 * Math.abs(Math.cos(t * 4.5)), tilt, 1);
-    },
-  };
-};
-
 // ---------- владыка на троне ----------
 // Оригинальный персонаж: рогатый владыка в плаще на готическом троне. Дышит, моргает, глаза светятся.
 SCENES.throne = () => {
-  let embers = [], fog = [], blinkAt = 4, W = 0, H = 0;
+  let embers = [], fog = [], blinkAt = 4, W = 0, H = 0, hall, flame;
   const ember = (w, h, anywhere) => ({
     x: R(0, w), y: anywhere ? R(0, h) : h + 10, vy: R(-35, -12), vx: R(-8, 8), r: R(0.8, 2.4), phase: R(0, TAU),
     color: Math.random() < 0.7 ? 'rgba(110,235,255,A)' : 'rgba(255,120,170,A)',
@@ -601,6 +302,10 @@ SCENES.throne = () => {
       c.fill();
       c.stroke();
     });
+    lordDetails(c, eyes);
+    c.fillStyle = body;
+    c.strokeStyle = rim;
+    c.lineWidth = 2;
     // высокий воротник
     c.beginPath();
     c.moveTo(-95, -650);
@@ -656,6 +361,9 @@ SCENES.throne = () => {
   return {
     resize(w, h) {
       W = w; H = h;
+      const k = Math.min(h / 1000, w / (w < 760 ? 820 : 900));
+      hall = throneHall(w, h, w < 760 ? w * 0.5 : w * 0.6, h * 0.98, k);
+      flame = orb('120,232,255');
       embers = Array.from({ length: w < 760 ? 35 : 60 }, () => ember(w, h, true));
       fog = Array.from({ length: 6 }, () => ({ x: R(0, w), y: R(h * 0.7, h * 1.05), r: R(h * 0.2, h * 0.4), speed: R(6, 16) * (Math.random() < 0.5 ? 1 : -1) }));
     },
@@ -669,6 +377,7 @@ SCENES.throne = () => {
       const cx = w < 760 ? w * 0.5 : w * 0.6;
       const k = Math.min(h / 1000, w / (w < 760 ? 820 : 900));
       const floor = h * 0.98;
+      stamp(c, hall, 0, 0);
       // свет из-за трона
       glowDot(c, cx, floor - 650 * k, 720 * k, 'rgba(80,130,180,A)', 0.4);
       const beam = c.createLinearGradient(cx, 0, cx, floor);
@@ -686,10 +395,12 @@ SCENES.throne = () => {
       if (t > blinkAt + 0.14) blinkAt = t + R(3.5, 7.5);
       const blink = t > blinkAt && t < blinkAt + 0.14;
       const eyes = 0.65 + 0.35 * (0.5 + 0.5 * breath);
+      throneProps(c, t, cx, floor, k, flame);
       c.save();
       c.translate(cx, floor);
       c.scale(k, k);
       throneShape(c);
+      throneCarving(c);
       lord(c, breath, eyes, blink);
       c.restore();
 
@@ -897,13 +608,18 @@ function ravenBody(s, tone, blur) {
 
 // ---------- вороны в тумане ----------
 SCENES.crows = () => {
-  let birds = [], snow = [], smoke, flake, puffs = [], quills = [];
+  let birds = [], snow = [], smoke, flake, puffs = [], quills = [], hills = [], limbs;
   return {
     resize(w, h) {
       const phone = w < 760;
       const u = Math.min(w, h);
       smoke = smokeSprite('232,234,238');
       flake = orb('245,247,250');
+      hills = [
+        ridge(w, h, { base: 0.74, rough: 0.13, top: '#4a4d55', bottom: '#1b1c20', rim: 'rgba(235,238,245,.35)', seed: 41, blur: 1.5 }),
+        ridge(w, h, { base: 0.9, rough: 0.05, top: '#121316', bottom: '#040405', trees: phone ? 60 : 150, treeSize: 0.1, rim: 'rgba(210,214,224,.18)', seed: 43 }),
+      ];
+      limbs = bareTree(w, h, w * 0.97, h * 0.22, -1, '#050506', 'rgba(215,220,232,.45)', 6);
       puffs = Array.from({ length: 11 }, () => ({ x: R(-0.2, 1), y: R(-0.2, 0.75), s: R(0.7, 1.5), v: R(3, 11), o: R(0.45, 0.95) }));
       // [где x, где y, размер, размытие, наклон, куда летит, тон]
       const plan = [
@@ -929,6 +645,8 @@ SCENES.crows = () => {
         c.drawImage(smoke.image, x, p.y * h, size, size);
       }
       c.globalAlpha = 1;
+      for (const hill of hills) stamp(c, hill, 0, 0);
+      stamp(c, limbs, 0, 0);
       for (const b of birds) {
         b.x += b.dir * b.v * dt;
         if (b.x > w + b.s * 2) b.x = -b.s * 2;
@@ -1046,7 +764,7 @@ function noirWing(s) {
 }
 
 SCENES.noir = () => {
-  let s = 100, wing, light, smoke, puffs = [], orbs = [], shards = [], x = 0, y = 0;
+  let s = 100, wing, light, smoke, puffs = [], orbs = [], shards = [], x = 0, y = 0, beams, thorns = [];
   return {
     resize(w, h) {
       const phone = w < 760;
@@ -1055,6 +773,11 @@ SCENES.noir = () => {
       y = h * 0.66;
       wing = noirWing(s);
       light = orb('245,246,252');
+      beams = rays(w, h, x, '225,228,240', 8);
+      thorns = [
+        bareTree(w, h, w * 0.04, h * (phone ? 0.14 : 0.2), 1.4, '#040405', 'rgba(215,218,230,.5)', 23),
+        bareTree(w, h, w * 0.96, h * (phone ? 0.11 : 0.16), -1.6, '#040405', 'rgba(215,218,230,.4)', 29),
+      ];
       smoke = smokeSprite('220,222,230');
       puffs = Array.from({ length: 12 }, () => ({ dx: R(-1, 1), dy: R(-0.25, 0.9), size: R(1.8, 3.6), phase: R(0, TAU), o: R(0.25, 0.7) }));
       orbs = Array.from({ length: phone ? 34 : 60 }, () => ({ x: R(0, w), y: R(0, h * 0.85), r: R(2, 6) + (Math.random() < 0.12 ? R(6, 12) : 0), phase: R(0, TAU), v: R(3, 11) }));
@@ -1068,7 +791,10 @@ SCENES.noir = () => {
         c.globalAlpha = p.o * (0.8 + 0.2 * Math.sin(t * 0.5 + p.phase));
         c.drawImage(smoke.image, x + p.dx * s * 2.6 + Math.sin(t * 0.14 + p.phase) * s * 0.5 - size / 2, y + p.dy * s - size / 2, size, size);
       }
+      c.globalAlpha = 0.8 + 0.2 * Math.sin(t * 0.5);
+      stamp(c, beams, 0, 0);
       c.globalAlpha = 1;
+      for (const thorn of thorns) stamp(c, thorn, 0, 0);
       for (const o of orbs) {
         o.y -= o.v * dt;
         o.x += Math.sin(t * 0.6 + o.phase) * 7 * dt;
@@ -1201,7 +927,7 @@ function plume(len, spread, lean) {
 }
 
 SCENES.moon = () => {
-  let stars = [], face, wisp, glow, plumes = [], wisps = [], flies = [], moon;
+  let stars = [], face, wisp, glow, plumes = [], wisps = [], flies = [], moon, hills = [], fall = { wait: 3, life: 0 };
   return {
     resize(w, h) {
       const phone = w < 760;
@@ -1210,7 +936,11 @@ SCENES.moon = () => {
       face = moonFace(moon.r);
       glow = orb('225,230,245');
       wisp = smokeSprite('178,182,194');
-      stars = sparkles(phone ? 55 : 120, w, h * 0.7);
+      stars = sparkles(phone ? 90 : 220, w, h * 0.66);
+      hills = [
+        ridge(w, h, { base: 0.68, rough: 0.13, top: '#22242c', bottom: '#0c0d11', rim: 'rgba(225,230,248,.4)', seed: 51, blur: 1 }),
+        ridge(w, h, { base: 0.77, rough: 0.07, top: '#101116', bottom: '#050608', trees: phone ? 60 : 160, treeSize: 0.065, seed: 53 }),
+      ];
       wisps = [[-0.9, 0.45, 3.8, 1.5, 0.95], [0.5, 0.95, 3, 1.2, 0.9], [-2.6, 0.1, 3, 0.75, 0.6], [1.9, -0.4, 2.4, 0.6, 0.55], [-4.2, 1.6, 4, 1, 0.35]]
         .map(([dx, dy, sx, sy, o], i) => ({ dx: dx * moon.r, dy: dy * moon.r, w: sx * moon.r, h: sy * moon.r, o, phase: i * 1.7 }));
       const set = [[0.5, 0.44, 0.1], [0.34, 0.33, -0.35], [0.66, 0.36, 0.42], [0.14, 0.24, 0.2], [0.86, 0.27, -0.25], [0.45, 0.27, -0.6], [0.6, 0.22, 0.65], [0.02, 0.2, 0.4], [0.98, 0.2, -0.4]];
@@ -1231,6 +961,27 @@ SCENES.moon = () => {
         c.drawImage(wisp.image, x + dx - p.w * 0.1, y + p.dy - p.h * 0.3, p.w * 0.8, p.h * 0.6);
       }
       c.globalAlpha = 1;
+      if (fall.wait > 0) fall.wait -= dt;
+      else if (fall.life <= 0) fall = { wait: 0, life: 1, x: R(w * 0.1, w * 0.55), y: R(h * 0.04, h * 0.25) };
+      if (fall.life > 0) {
+        fall.life -= dt * 1.2;
+        for (let i = 0; i < 14; i++) dot(c, glow, fall.x + (1 - fall.life) * w * 0.25 - i * 7, fall.y + (1 - fall.life) * h * 0.14 - i * 4, 4 - i * 0.22, Math.max(0, fall.life) * (1 - i / 14));
+        if (fall.life <= 0) fall.wait = R(5, 12);
+      }
+      for (const hill of hills) stamp(c, hill, 0, 0);
+      // вода с лунной дорожкой
+      const shore = h * 0.79;
+      const water = c.createLinearGradient(0, shore, 0, h);
+      water.addColorStop(0, '#15171e');
+      water.addColorStop(1, '#030305');
+      c.fillStyle = water;
+      c.fillRect(0, shore, w, h - shore);
+      for (let i = 0; i < 26; i++) {
+        const ly = shore + 3 + (i / 26) ** 1.4 * (h - shore);
+        const wide = r * (0.35 + (i / 26) * 1.5) * (0.55 + 0.45 * Math.sin(t * 1.7 + i * 2.3));
+        c.fillStyle = `rgba(225,230,246,${0.5 * (1 - i / 30)})`;
+        c.fillRect(x - wide / 2 + Math.sin(t * 0.9 + i) * 9, ly, wide, 1.6);
+      }
       dot(c, glow, w * 0.5, h * 0.98, Math.min(w, h) * 0.55, 0.13);
       for (const p of plumes) {
         c.save();
@@ -1346,7 +1097,7 @@ function bloodBead(r) {
 }
 
 SCENES.web = () => {
-  let back, front, beads = [], bead, glow, falling = [], motes = [], size = { w: 0, h: 0 };
+  let back, front, beads = [], bead, glow, falling = [], motes = [], size = { w: 0, h: 0 }, corner, corner2;
   return {
     resize(w, h) {
       const phone = w < 760;
@@ -1355,6 +1106,8 @@ SCENES.web = () => {
       back = membrane(size.w, size.h, u * 0.05, ['#2c0206', '#4a040b', 'rgba(150,20,30,.7)'], 2.5);
       front = membrane(size.w, size.h, u * 0.085, ['#66040d', '#a80c18', 'rgba(255,120,105,.95)'], 0);
       bead = bloodBead(40);
+      corner = cobweb(u * 0.62, 61, bead);
+      corner2 = cobweb(u * 0.48, 67, bead);
       glow = orb('255,40,50');
       beads = Array.from({ length: phone ? 11 : 22 }, (_, i) => {
         const x = R(0.04, 0.96);
@@ -1387,6 +1140,17 @@ SCENES.web = () => {
         const r = b.r * (1 + 0.08 * Math.sin(t * 1.6 + b.phase));
         c.drawImage(bead.image, dx + b.x - r * 2, (dy + b.y * stretch) - r * 2, r * 4, r * 4);
       }
+      // паутинки в углах чуть колышутся
+      c.save();
+      c.translate(0, h);
+      c.scale(1, -1 - 0.012 * Math.sin(t * 0.9));
+      stamp(c, corner, 0, 0);
+      c.restore();
+      c.save();
+      c.translate(w, 0);
+      c.scale(-1 - 0.012 * Math.sin(t * 0.8), 1);
+      stamp(c, corner2, 0, 0);
+      c.restore();
       for (const f of falling) {
         if (f.wait > 0) { f.wait -= dt; continue; }
         f.v += 240 * dt;
@@ -1454,7 +1218,7 @@ function limb(c, points, from, to) {
 }
 
 SCENES.sakura = () => {
-  let layers = [], petals = [], lights = [], stars = [], petalImg, glow;
+  let layers = [], petals = [], lights = [], stars = [], petalImg, glow, sky, lamps = [], hills = [];
   return {
     resize(w, h) {
       const phone = w < 760;
@@ -1515,6 +1279,12 @@ SCENES.sakura = () => {
         c.fill();
       });
       glow = orb('255,130,210');
+      sky = { face: moonFace(u * 0.12), x: w * (phone ? 0.27 : 0.2), y: h * (phone ? 0.36 : 0.34), r: u * 0.12, lamp: orb('255,196,150') };
+      hills = [
+        ridge(w, h, { base: 0.79, rough: 0.14, top: '#2c2752', bottom: '#12122a', rim: 'rgba(255,190,235,.35)', seed: 71, blur: 1 }),
+        ridge(w, h, { base: 0.9, rough: 0.06, top: '#15132b', bottom: '#07060f', trees: phone ? 50 : 130, treeSize: 0.08, rim: 'rgba(255,160,220,.2)', seed: 73 }),
+      ];
+      lamps = (phone ? [[0.6, 0.3], [0.86, 0.36]] : [[0.56, 0.33], [0.72, 0.42], [0.9, 0.3]]).map(([x, y], i) => ({ x: w * x, y: h * y, phase: i * 2, image: lantern(u * (0.035 - i * 0.003)) }));
       petals = Array.from({ length: phone ? 34 : 70 }, () => ({ x: R(0, w * 1.2), y: R(0, h), s: R(0.45, 1.15) * Math.max(0.8, k), rot: R(0, TAU), spin: R(-1.5, 1.5), flip: R(0, TAU), vy: R(16, 46), vx: R(-34, -6) }));
       lights = Array.from({ length: phone ? 16 : 32 }, () => ({ x: R(0, w), y: R(0, h), r: R(3, 16), phase: R(0, TAU) }));
       stars = sparkles(phone ? 30 : 60, w, h);
@@ -1523,11 +1293,29 @@ SCENES.sakura = () => {
       fill(c, w, h, [[0, '#4b3570'], [0.28, '#2c325c'], [0.6, '#131a2e'], [1, '#05060c']]);
       dot(c, glow, w * 0.68, h * 0.12, Math.max(w, h) * 0.55, 0.34);
       drawSparkles(c, stars, t, '255,205,240');
+      dot(c, sky.lamp, sky.x, sky.y, sky.r * 3, 0.22);
+      stamp(c, sky.face, sky.x - sky.r, sky.y - sky.r);
+      for (const hill of hills) stamp(c, hill, 0, 0);
       for (const l of layers) {
         c.save();
         c.translate(l.x + l.sprite.w, l.y);
         c.rotate(Math.sin(t * 0.7 + l.phase) * l.sway);
         stamp(c, l.sprite, -l.sprite.w, 0);
+        c.restore();
+      }
+      for (const l of lamps) {
+        const swing = Math.sin(t * 0.9 + l.phase) * 0.09;
+        c.save();
+        c.translate(l.x, l.y - h * 0.16);
+        c.rotate(swing);
+        c.strokeStyle = 'rgba(30,10,30,.9)';
+        c.lineWidth = 1.5;
+        c.beginPath();
+        c.moveTo(0, 0);
+        c.lineTo(0, h * 0.16 - l.image.w * 0.4);
+        c.stroke();
+        dot(c, sky.lamp, 0, h * 0.16, l.image.w * 1.8, 0.35 + 0.07 * Math.sin(t * 5 + l.phase));
+        stamp(c, l.image, -l.image.ox, h * 0.16 - l.image.oy);
         c.restore();
       }
       for (const l of lights) dot(c, glow, l.x + Math.sin(t * 0.3 + l.phase) * 16, l.y + Math.cos(t * 0.23 + l.phase) * 10, l.r * 1.6, 0.18 + 0.18 * Math.sin(t * 0.9 + l.phase));
@@ -1617,7 +1405,7 @@ function guardWing(s) {
 }
 
 SCENES.guard = () => {
-  let stars = [], bats = [], mist, glow, red, face, wood, wing, body, perch, moon, grass = [], streaks = [];
+  let stars = [], bats = [], mist, glow, red, face, wood, wing, body, perch, moon, grass = [], streaks = [], hills = [], flies = [];
   return {
     resize(w, h) {
       const phone = w < 760;
@@ -1630,6 +1418,11 @@ SCENES.guard = () => {
       red = orb('255,30,40');
       mist = smokeSprite('160,190,188');
       wing = guardWing(s);
+      hills = [
+        ridge(w, h, { base: 0.74, rough: 0.1, top: '#1d3033', bottom: '#0b1416', rim: 'rgba(190,230,225,.3)', trees: phone ? 60 : 150, treeSize: 0.07, seed: 81, blur: 1.2 }),
+        ridge(w, h, { base: 0.87, rough: 0.05, top: '#0b1517', bottom: '#030708', rim: 'rgba(170,215,210,.16)', trees: phone ? 45 : 110, treeSize: 0.12, seed: 83 }),
+      ];
+      flies = Array.from({ length: phone ? 16 : 34 }, () => ({ x: R(0, w), y: R(h * 0.55, h * 0.98), phase: R(0, TAU), r: R(1.5, 3.4) }));
       body = guardBody(s);
       // дерево: ствол справа, толстый сук влево, кривые ветки
       wood = sprite(w, h, (c) => {
@@ -1680,6 +1473,8 @@ SCENES.guard = () => {
         c.drawImage(mist.image, mx + p.dx + Math.sin(t * 0.08 + p.phase) * r - p.w / 2, my + p.dy - p.h / 2, p.w, p.h);
       }
       c.globalAlpha = 1;
+      for (const hill of hills) stamp(c, hill, 0, 0);
+      for (const f of flies) dot(c, glow, f.x + Math.sin(t * 0.5 + f.phase) * 22, f.y + Math.cos(t * 0.7 + f.phase) * 14, f.r * 3, Math.max(0, Math.sin(t * 1.8 + f.phase)) * 0.9);
       c.fillStyle = '#04080a';
       for (const b of bats) {
         b.phase += dt * 11;
