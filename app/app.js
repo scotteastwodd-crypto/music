@@ -1015,6 +1015,7 @@ function render() {
   }
   renderSidebar();
   renderPlayer();
+  renderQueuePanel();
 }
 
 function renderSidebar() {
@@ -1298,7 +1299,7 @@ $('#prev').onclick = () => step(-1);
 $('#next').onclick = () => step(1);
 $('#order').onclick = (e) => { e.stopPropagation(); chooseOrder(e.currentTarget); };
 $('#repeat').onclick = (e) => { e.stopPropagation(); chooseRepeat(e.currentTarget); };
-$('#queue-button').onclick = () => go({ name: 'queue' });
+$('#queue-button').onclick = () => toggleQueue();
 $('#sleep-button').onclick = (e) => { e.stopPropagation(); sleepMenu(e.currentTarget); };
 $('#now-like').onclick = () => toggleLike(current);
 $('#seek').oninput = (e) => { if (audio.duration) audio.currentTime = e.target.value / 1000 * audio.duration; };

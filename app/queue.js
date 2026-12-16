@@ -166,35 +166,138 @@ function addToQueue(id, first = false) {
   render();
 }
 
-// ---------- экран очереди ----------
-function queueScreen() {
-  const row = (id, onclick, remove) => {
+// ---------- очередь: на ПК панель справа, на телефоне отдельный экран ----------
+const wideScreen = () => matchMedia('(min-width: 1000px) and (pointer: fine)').matches;
+let queuePanelOpen = localStorage.queuePanel === '1';
+const QUEUE_SHOWN = 50;
+
+// откуда играет музыка: «Далее из …»
+function contextName() {
+  const same = (ids) => ids.length === context.length && context.every((id) => ids.includes(id));
+  const playlist = playlists.find((p) => same(p.tracks.filter(byId)));
+  if (playlist) return playlist.name;
+  if (same(tracks.filter((t) => t.liked).map((t) => t.id))) return 'Любимые треки';
+  return 'медиатеки';
+}
+
+const upNext = () => plan.slice(position + 1).filter((id) => byId(id) && !userQueue.includes(id));
+
+function queueChanged() {
+  saveSession();
+  render();
+}
+
+function removeQueued(id) {
+  userQueue = userQueue.filter((x) => x !== id);
+  queueChanged();
+}
+
+// убрать из «Далее»: только из текущего проигрывания, плейлист не меняется
+function removeUpNext(id) {
+  plan = plan.filter((x, i) => i <= position || x !== id);
+  queueChanged();
+}
+
+function clearQueue() {
+  userQueue = [];
+  queueChanged();
+  toast('Очередь очищена');
+}
+
+// перетаскивание за «≡»: строки меняются местами под пальцем или мышью
+function dragHandle(list, apply) {
+  const handle = el('button', { className: 'icon drag', title: 'Перетащить' });
+  handle.innerHTML = '<span class="ico"><svg viewBox="0 0 24 24"><path d="M5 9h14M5 15h14"/></svg></span>';
+  handle.onclick = (e) => e.stopPropagation();
+  handle.onpointerdown = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const row = handle.closest('.row');
+    const box = row.parentElement;
+    row.classList.add('moving');
+    handle.setPointerCapture(e.pointerId);
+    handle.onpointermove = (move) => {
+      const over = [...box.children].find((other) => {
+        const r = other.getBoundingClientRect();
+        return other !== row && move.clientY > r.top && move.clientY < r.bottom;
+      });
+      if (!over) return;
+      const after = move.clientY > over.getBoundingClientRect().top + over.offsetHeight / 2;
+      box.insertBefore(row, after ? over.nextSibling : over);
+    };
+    handle.onpointerup = handle.onpointercancel = () => {
+      handle.onpointermove = handle.onpointerup = handle.onpointercancel = null;
+      row.classList.remove('moving');
+      apply([...box.children].map((r) => r.dataset.id));
+    };
+  };
+  return handle;
+}
+
+function queueParts() {
+  const row = (id, onclick, controls = []) => {
     const t = byId(id);
-    return el('div', { className: 'row queued' + (id === current ? ' playing' : ''), onclick },
+    const node = el('div', { className: 'row queued' + (id === current ? ' playing' : ''), onclick },
       coverEl(coverUrl(t)),
       el('div', { className: 'meta' },
         el('div', { className: 'title', textContent: t.title }),
         el('div', { className: 'sub', textContent: t.artist })),
-      remove ? iconButton('close', 'Убрать из очереди', (e) => { e.stopPropagation(); remove(); }) : el('span'));
+      ...controls);
+    node.dataset.id = id;
+    return node;
   };
+  const remove = (run) => iconButton('close', 'Убрать из очереди', (e) => { e.stopPropagation(); run(); });
   const mine = userQueue.filter(byId);
-  const rest = plan.slice(position + 1).filter((id) => byId(id) && !mine.includes(id));
+  const rest = upNext();
+  const shown = rest.slice(0, QUEUE_SHOWN);
+  const reorderMine = (ids) => { userQueue = ids; queueChanged(); };
+  const reorderRest = (ids) => { plan = [...plan.slice(0, position + 1), ...ids, ...rest.slice(shown.length)]; queueChanged(); };
+  const heading = (text, button) => el('div', { className: 'queue-head' }, el('h2', { textContent: text }), button);
+  return [
+    byId(current) && heading('Сейчас играет'),
+    byId(current) && el('div', { className: 'tracks' }, row(current, toggle)),
+    mine.length > 0 && heading('В очереди', pill('Очистить очередь', clearQueue)),
+    mine.length > 0 && el('div', { className: 'tracks' }, ...mine.map((id) => row(id, () => play(takeQueued(id)),
+      [remove(() => removeQueued(id)), dragHandle(null, reorderMine)]))),
+    byId(current) && heading(`Далее из: ${contextName()}`,
+      pill(`${ORDERS.find(([id]) => id === order)[1]} ▾`, (e) => { e.stopPropagation(); chooseOrder(e.currentTarget); })),
+    byId(current) && (shown.length
+      ? el('div', { className: 'tracks' }, ...shown.map((id) => row(id, () => { position = plan.indexOf(id); play(id); },
+        [remove(() => removeUpNext(id)), dragHandle(null, reorderRest)])))
+      : empty(repeatMode === 'off' ? 'Больше ничего нет' : 'Дальше список начнётся сначала')),
+    !byId(current) && empty('Ничего не играет. Включи трек, и здесь появится очередь.'),
+  ].filter(Boolean);
+}
+
+function queueScreen() {
   return [
     el('header', { className: 'top' }, iconButton('back', 'Назад', () => go({ name: 'home' })), el('h1', { textContent: 'Очередь' })),
-    byId(current) && el('h2', { textContent: 'Сейчас играет' }),
-    byId(current) && el('div', { className: 'tracks' }, row(current, toggle)),
-    mine.length > 0 && el('h2', { textContent: 'В очереди' }),
-    mine.length > 0 && el('div', { className: 'tracks' }, ...mine.map((id) => row(id,
-      () => play(takeQueued(id)),
-      () => { userQueue = userQueue.filter((x) => x !== id); render(); }))),
-    mine.length > 0 && el('div', { className: 'bar' }, pill('Очистить очередь', () => { userQueue = []; render(); })),
-    el('h2', { textContent: 'Дальше из списка' }),
-    el('div', { className: 'bar' }, pill(`${ORDERS.find(([id]) => id === order)[1]} ▾`, (e) => { e.stopPropagation(); chooseOrder(e.currentTarget); })),
-    rest.length
-      ? el('div', { className: 'tracks' }, ...rest.slice(0, 100).map((id) => row(id, () => { position = plan.indexOf(id); play(id); })))
-      : empty(repeatMode === 'off' ? 'Больше ничего нет' : 'Дальше список начнётся сначала'),
+    ...queueParts(),
   ];
 }
+
+function renderQueuePanel() {
+  const panel = $('#queue-panel');
+  const open = queuePanelOpen && wideScreen() && view.name !== 'queue';
+  $('#app').classList.toggle('queue-open', open);
+  $('#queue-button').classList.toggle('on', open || view.name === 'queue');
+  panel.hidden = !open;
+  if (!open) return panel.replaceChildren();
+  const scroll = panel.scrollTop;
+  panel.replaceChildren(
+    el('div', { className: 'queue-head top-head' }, el('h1', { textContent: 'Очередь' }), iconButton('close', 'Закрыть', toggleQueue)),
+    ...queueParts());
+  panel.scrollTop = scroll;
+}
+
+function toggleQueue() {
+  if (!wideScreen()) return view.name === 'queue' ? window.handleBack() : go({ name: 'queue' });
+  if (view.name === 'queue') { queuePanelOpen = false; go({ name: 'home' }); }
+  queuePanelOpen = !queuePanelOpen;
+  localStorage.queuePanel = queuePanelOpen ? '1' : '0';
+  renderQueuePanel();
+}
+addEventListener('resize', () => { if (queuePanelOpen) renderQueuePanel(); });
 
 // ---------- таймер сна ----------
 let sleepAt = 0;

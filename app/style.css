@@ -440,3 +440,21 @@ html:not([data-theme="classic"]) #pl-popup { background: #1b1b24f2; }
 .list-more { height: 1px; }
 
 .row-pills { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* ---------- очередь: панель справа и строки как в Spotify ---------- */
+#app.queue-open { grid-template: "side main queue" minmax(0, 1fr) "player player player" auto / 300px minmax(0, 1fr) 340px; }
+#queue-panel { grid-area: queue; background: var(--panel); border-radius: 12px; overflow-y: auto; overscroll-behavior: contain; min-height: 0; padding-bottom: 12px; }
+html:not([data-theme="classic"]) #queue-panel { background: #0006; }
+#queue-panel .row.queued { grid-template-columns: 44px minmax(0, 1fr) 32px 32px; gap: 10px; padding: 6px 8px; }
+#queue-panel .tracks { padding: 0 4px; }
+#queue-panel .cover { width: 44px; height: 44px; }
+.queue-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 14px 16px 6px; }
+.queue-head h2 { font-size: 16px; margin: 0; padding: 0; min-width: 0; overflow-wrap: anywhere; }
+.queue-head.top-head { flex-wrap: nowrap; position: sticky; top: 0; z-index: 2; background: var(--panel); }
+html:not([data-theme="classic"]) .queue-head.top-head { background: #14141cf2; }
+.queue-head h1 { font-size: 20px; margin: 0; }
+#main .row.queued { grid-template-columns: 52px minmax(0, 1fr) 40px 40px; }
+#main .row.queued:only-child:not(:has(.drag)) { grid-template-columns: 52px minmax(0, 1fr); }
+.row.queued .drag { touch-action: none; cursor: grab; color: var(--muted); }
+.row.moving { background: var(--hover); opacity: .9; }
+#queue-button.on { color: var(--accent); }
