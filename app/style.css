@@ -315,6 +315,8 @@ dialog.where p { font-size: 17px; font-weight: 600; margin-bottom: 14px; overflo
 
 /* живые темы, нарисованные на холсте */
 #backdrop canvas.scene { position: absolute; inset: 0; width: 100%; height: 100%; }
+html[data-theme="crows"] { --accent: #cfd6e2; --player: #17181ccc; --full: linear-gradient(#0000, #070708e6 75%); }
+html[data-theme="noir"] { --accent: #e9e9ef; --player: #18181bcc; --full: linear-gradient(#0000, #070708e6 75%); }
 html[data-theme="moon"] { --accent: #dfe4ee; --player: #141518cc; --full: linear-gradient(#0000, #060607e6 75%); }
 html[data-theme="web"] { --accent: #ff5a62; --player: #220509cc; --full: linear-gradient(#0000, #0b0102e6 75%); }
 html[data-theme="sakura"] { --accent: #ff8fd0; --player: #2a1838cc; --full: linear-gradient(#0000, #0a0912e6 75%); }
@@ -323,7 +325,7 @@ html[data-theme="ravens"] { --accent: #b9cbd9; --player: #141a22cc; --full: line
 html[data-theme="roses"] { --accent: #f2a9ca; --player: #241d30cc; --full: linear-gradient(#0000, #0e0c14e6 75%); }
 html[data-theme="butterfly"] { --accent: #e4dcff; --player: #16151fcc; --full: linear-gradient(#0000, #0b0b12e6 75%); }
 html[data-theme="throne"] { --accent: #6fe6ff; --player: #10141acc; --full: linear-gradient(#0000, #07080be6 75%); }
-html:is([data-theme="ravens"], [data-theme="roses"], [data-theme="butterfly"], [data-theme="throne"], [data-theme="moon"], [data-theme="web"], [data-theme="sakura"], [data-theme="guard"]) #backdrop { background: #08090c; }
+html:is([data-theme="ravens"], [data-theme="roses"], [data-theme="butterfly"], [data-theme="throne"], [data-theme="moon"], [data-theme="web"], [data-theme="sakura"], [data-theme="guard"], [data-theme="crows"], [data-theme="noir"]) #backdrop { background: #08090c; }
 
 /* дата добавления трека */
 .row .sub .when { opacity: .65; white-space: nowrap; }
