@@ -337,6 +337,7 @@ html:is([data-theme="ravens"], [data-theme="roses"], [data-theme="butterfly"], [
 .stat { display: flex; justify-content: space-between; gap: 12px; padding: 10px 14px; border-radius: 10px; background: var(--card); }
 .stat span { opacity: .75; }
 .cover-tools { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.cover-tools .row-pills { padding: 0; }
 /* выбор обложки */
 .cover-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0 12px; max-height: 60vh; overflow-y: auto; }
 .cover-choice { display: flex; flex-direction: column; gap: 4px; padding: 4px; border-radius: 10px; background: var(--hover); text-align: left; font-size: 11.5px; }

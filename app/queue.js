@@ -13,6 +13,7 @@ let plan = [];      // тот же список в порядке проигры
 let position = -1;  // где мы в plan
 let userQueue = []; // добавленное вручную: играет раньше списка
 let played = [];    // для кнопки «назад»
+let loops = false;  // свой список (плейлист, любимые): кончился — начинается заново, а не дописывается из медиатеки
 
 function shuffled(ids) {
   const result = [...ids];
@@ -64,6 +65,8 @@ function arrange(anchor) {
 
 function setContext(id, list) {
   context = [...list];
+  // найденное поиском и одиночный трек продолжаются автовоспроизведением
+  loops = view.name !== 'search' && (list.length > 1 || view.name === 'playlist' || view.name === 'liked');
   autoAdded = new Set();
   userQueue = userQueue.filter((x) => x !== id);
   arrange(id);
@@ -100,7 +103,7 @@ function nextTrack(auto) {
     position += 1;
     if (playable(plan[position])) return plan[position];
   }
-  if (auto && repeatMode === 'off') { // напрямую после перезапуска список мог ещё не продлиться
+  if (auto && repeatMode === 'off' && !loops) { // напрямую после перезапуска список мог ещё не продлиться
     if (!continuePlaying()) return null;
     position += 1;
     return plan[position];
@@ -273,7 +276,7 @@ function queueParts() {
     byId(current) && (shown.length
       ? el('div', { className: 'tracks' }, ...shown.map((id) => row(id, () => { position = plan.indexOf(id); play(id); },
         [remove(() => removeUpNext(id)), dragHandle(null, reorderRest)])))
-      : empty(repeatMode === 'off' ? 'Больше ничего нет' : 'Дальше список начнётся сначала')),
+      : empty(repeatMode === 'off' && !loops ? 'Больше ничего нет' : 'Дальше список начнётся сначала')),
     !byId(current) && empty('Ничего не играет. Включи трек, и здесь появится очередь.'),
   ].filter(Boolean);
 }

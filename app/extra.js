@@ -101,7 +101,7 @@ let autoAdded = new Set();
 
 // Список кончается — дописываем продолжение: сначала тот же исполнитель, потом остальное из медиатеки.
 function continuePlaying() {
-  if (!autoplayOn() || repeatMode !== 'off' || userQueue.some(byId) || plan.slice(position + 1).some(playable)) return false;
+  if (loops || !autoplayOn() || repeatMode !== 'off' || userQueue.some(byId) || plan.slice(position + 1).some(playable)) return false;
   const now = current || plan[position];
   const planned = new Set(plan);
   let pool = tracks.map((t) => t.id).filter((id) => !planned.has(id) && playable(id));
@@ -141,7 +141,7 @@ function autoplaySwitch() {
     if (!box.checked) dropAutoplay(); else continuePlaying();
     renderQueuePanel();
   };
-  return el('label', { className: 'switch' }, box, el('span', { textContent: 'Автовоспроизведение: когда список кончился, играть дальше из медиатеки' }));
+  return el('label', { className: 'switch' }, box, el('span', { textContent: 'Автовоспроизведение: после поиска или одного трека играть дальше из медиатеки' }));
 }
 
 // ---------- умный поиск ----------
