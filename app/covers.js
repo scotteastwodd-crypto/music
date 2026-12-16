@@ -7,6 +7,52 @@ const unknownArtist = (t) => !t.artist || t.artist === 'Неизвестный �
 // номер трека из альбома в начале: «03. Пачка сигарет», «1 - …», «A2 …»
 // («50 Cent», «21 Savage», «99 Problems» не трогаем: номер — только с точкой, чёрточкой или нулём впереди)
 const noTrackNumber = (s) => String(s || '').replace(/^\s*(?:cd\s*\d+\s*[-.]\s*)?(?:[a-d]?\d{1,3}\s*[-–—._)]\s*|0\d\s+)/i, '');
+// ---------- очистка карявых названий ----------
+// Мусор, который дописывают сайты и каналы. Всё по смыслу (feat., remix, slowed) не трогаем.
+const JUNK = 'official\\s*(?:music\\s*|lyrics?\\s*)?(?:video|audio|clip)|(?:music|lyrics?)\\s*video|официальн(?:ый|ое|ая)\\s*(?:клип|видео|аудио)|премьера[^)\\]]*|audio|lyrics|клип|hd|hq|(?:mp3\\s*)?\\d{2,3}\\s*k(?:bps|b\\/s)|mp3';
+const JUNK_BRACKETS = new RegExp('[(\\[{]\\s*(?:' + JUNK + ')\\s*[)\\]}]', 'gi');
+const JUNK_TAIL = /(?:\s|^)(?:official\s*(?:music\s*)?(?:video|audio)|официальный\s*клип|\d{2,3}\s*kbps)\s*$/i;
+const SITE = /[(\[{]?\s*(?:https?:\/\/)?(?:www\.)?(?<![\p{L}\d])[\p{L}\d-]+(?:\.[\p{L}\d-]+)*\.(?:com|net|ru|org|me|cc|pro|fm|info|su|biz|ua|kz|by|uz|ws|pw|tv|top|xyz|club|site|online|life|net\.ua|рф)(?![\p{L}\d])\/?\s*[)\]}]?/giu;
+const CHANNEL = /[(\[{]?\s*(?<![\p{L}\d])@[A-Za-z][\w]{3,}\s*[)\]}]?/gu;
+
+// пустая строка — весь текст был мусором (например, вместо исполнителя записан сайт)
+function stripName(text) {
+  let s = String(text || '').replace(/\.(?:mp3|m4a|flac|wav|ogg|opus|aac)\s*$/i, '');
+  s = s.replace(SITE, ' ').replace(CHANNEL, ' ').replace(/_+/g, ' ');
+  s = s.replace(JUNK_BRACKETS, ' ').replace(JUNK_TAIL, ' ').replace(/[(\[{]\s*[)\]}]/g, ' ');
+  s = s.replace(/\s+/g, ' ').replace(/^[\s\-–—|•.,:]+|[\s\-–—|•,:]+$/g, '').trim();
+  return s;
+}
+// название пустым оставить нельзя: тогда не трогаем
+const cleanName = (text) => stripName(text) || String(text || '').trim();
+
+// Что стало бы с треком после очистки. null — и так чисто.
+function cleanedTrack(t) {
+  let title = cleanName(t.title);
+  let artist = unknownArtist(t) ? t.artist : stripName(t.artist) || 'Неизвестный исполнитель';
+  // «Исполнитель - Название» целиком в названии
+  const parts = title.split(/\s+[-–—]\s+/);
+  if (unknownArtist({ artist }) && parts.length > 1 && !/^\d+$/.test(parts[0])) {
+    artist = parts[0];
+    title = parts.slice(1).join(' - ');
+  }
+  return title === t.title && artist === t.artist ? null : { title, artist };
+}
+
+async function cleanAllNames() {
+  const list = tracks.map((t) => [t, cleanedTrack(t)]).filter(([, next]) => next);
+  if (!list.length) return toast('Все названия уже чистые');
+  const examples = list.slice(0, 3).map(([t, next]) => '«' + t.title + '» → «' + next.title + '»').join(', ');
+  if (!await ask('Поправить названия у ' + list.length + ' тр.? Например: ' + examples, '', false)) return;
+  for (const [t, next] of list) {
+    if (!byId(t.id)) continue;
+    Object.assign(t, next);
+    await saveTrack(t);
+  }
+  render();
+  toast('Названия поправлены: ' + list.length);
+}
+
 // в каталоге к названию бывает дописано: «(Original Motion Picture Soundtrack)», «- Remastered 2011», «(feat. …)»
 const bareTitle = (s) => String(s || '').replace(/\(.*?\)|\[.*?\]/g, ' ').replace(/\s[-–—]\s.*$/, ' ').trim();
 

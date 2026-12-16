@@ -214,7 +214,8 @@ async function addFiles(fileList) {
         const duration = await readDuration(file);
         if (duration === null) { failed++; continue; }
         const tags = await readTags(file).catch(() => ({}));
-        const name = noTrackNumber(file.name.replace(/\.[^.]+$/, '')) || file.name.replace(/\.[^.]+$/, '');
+        const base = cleanName(file.name.replace(/\.[^.]+$/, ''));
+        const name = noTrackNumber(base) || base;
         const [first, ...rest] = name.split(' - ');
         const video = isVideo(file);
         if (video || worthCompressing(file, duration, tags.cover?.size)) toast(`${video ? 'Достаю звук из видео' : 'Сжимаю'}: ${file.name}`);
@@ -223,8 +224,8 @@ async function addFiles(fileList) {
         track = {
           compressed: stored !== file, storedSize: stored.size,
           id: crypto.randomUUID(),
-          title: tags.title || file.meta?.title || (rest.length ? rest.join(' - ') : name),
-          artist: tags.artist || file.meta?.artist || (rest.length ? first : 'Неизвестный исполнитель'),
+          title: stripName(tags.title) || stripName(file.meta?.title) || (rest.length ? rest.join(' - ') : name),
+          artist: stripName(tags.artist) || stripName(file.meta?.artist) || (rest.length ? first : 'Неизвестный исполнитель'),
           cover: tags.cover || null,
           duration, fileName: file.name, size: file.size, liked: false, ...(video && { video: true }), added: Date.now() + added,
           ...(stored.level && { level: stored.level }),
@@ -926,8 +927,8 @@ function settingsScreen() {
         + (IOS ? ' На iPhone звук готовится перед включением трека, поэтому смена режима слышна через секунду.' : '') })),
     section('Обложки', coverControls()),
     window.desktop?.media && section('Миниплеер', overlayControls()),
-    section('Порядок и копия', el('div', { className: 'bar' }, pill('Найти дубликаты', findDuplicates), pill('Сохранить резервную копию', saveBackup)),
-      el('div', { className: 'sub', textContent: 'Дубликаты — один и тот же трек, добавленный дважды. Резервная копия — вся музыка, плейлисты и лайки в файлах .zip: их можно хранить где угодно, а вернуть через «Добавить».' })),
+    section('Порядок и копия', el('div', { className: 'bar' }, pill('Найти дубликаты', findDuplicates), pill('Почистить названия', cleanAllNames), pill('Сохранить резервную копию', saveBackup)),
+      el('div', { className: 'sub', textContent: 'Дубликаты — один и тот же трек, добавленный дважды. Чистка убирает из названий сайты, «official video» и подчёркивания. Резервная копия — вся музыка, плейлисты и лайки в файлах .zip: их можно хранить где угодно, а вернуть через «Добавить».' })),
     section('Сжатие новых треков', ...qualityControls(),
       el('div', { className: 'sub', textContent: before > now ? `Сжатие сэкономило ${size(before - now)}` : 'Новые треки сжимаются при добавлении' })),
     isAndroidApp() && section('Приложение', updateButton(), pill(`Проверить обновление (сейчас ${APP_VERSION})`, () => checkUpdate(true))),
