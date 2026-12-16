@@ -2,7 +2,8 @@
 // Темы оформления. Живой фон лежит в #backdrop позади всего интерфейса.
 
 const THEMES = [['classic', 'Обычная'], ['neon', 'Неон'], ['stars', 'Звёздное небо'], ['cover', 'Под обложку'],
-  ['ravens', 'Вороны под луной'], ['roses', 'Шёпот роз'], ['butterfly', 'Хрупкие крылья'], ['throne', 'Владыка трона']];
+  ['ravens', 'Вороны в снегу'], ['roses', 'Шёпот роз'], ['butterfly', 'Чёрные бабочки'], ['throne', 'Владыка трона'],
+  ['moon', 'Лунные травы'], ['web', 'Кровавая паутина'], ['sakura', 'Цветущая сакура'], ['guard', 'Ночной страж']];
 const theme = () => (THEMES.some(([id]) => id === localStorage.theme) ? localStorage.theme : 'classic');
 let coverShown;
 

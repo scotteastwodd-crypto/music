@@ -13,7 +13,7 @@ function ghostPlayer() {
   const player = new Audio();
   player.preload = 'auto';
   const gain = graph.context.createGain();
-  graph.context.createMediaElementSource(player).connect(gain).connect(graph.low);
+  graph.context.createMediaElementSource(player).connect(gain).connect(graph.mix);
   ghost = { audio: player, gain, url: '' };
   return ghost;
 }

@@ -48,7 +48,7 @@ function applyVolume() {
   const track = byId(current);
   const level = normalizing() ? levelGain(track?.level || TYPICAL_LEVEL) : 1;
   // поднятый басс добавляет громкости: немного убавляем общий уровень, чтобы не упираться в ограничитель
-  const total = level * boost * 10 ** (-bass * 0.35 / 20) * eqHeadroom();
+  const total = level * boost * eqHeadroom();
   if (!graph && (total > 1.001 || bass > 0 || crossfadeSeconds() || eqOn())) buildGraph();
   if (!graph) {
     audio.volume = Math.min(1, userVolume * total);
@@ -59,19 +59,51 @@ function applyVolume() {
   graph.total = userVolume * total; // для плавного перехода: с какой громкостью доигрывает старый трек
   // меняем плавно: резкий скачок слышен как щелчок
   gain.gain.setTargetAtTime(userVolume * total, context.currentTime, 0.12);
-  low.gain.setTargetAtTime(bass, context.currentTime, 0.12);
+  setBass(graph, context.currentTime);
   eqGains().forEach((g, i) => graph.eq[i].gain.setTargetAtTime(g, context.currentTime, 0.12));
   if (!audio.paused) context.resume();
+}
+
+// ---------- басс ----------
+// Басс поднимаем ПОСЛЕ ограничителя: если до него, то на «Громко» ограничитель прижимает басс обратно
+// и его не слышно. Середину при этом чуть убавляем, а пики мягко скругляем, чтобы не было треска.
+// Мягкое скругление: до 0.8 звук не меняется, выше — плавно упирается в 1 (вход заранее делим на 2).
+const SOFT_CLIP = (() => {
+  const curve = new Float32Array(2049);
+  for (let i = 0; i < curve.length; i++) {
+    const v = (i / 1024 - 1) * 2;
+    const a = Math.abs(v);
+    curve[i] = a <= 0.8 ? v : Math.sign(v) * (0.8 + 0.2 * Math.tanh((a - 0.8) / 0.2));
+  }
+  return curve;
+})();
+const bassTrim = () => (bass ? 10 ** (-bass * 0.4 / 20) / 2 : 1);
+
+function bassStages(context) {
+  const trim = context.createGain();
+  trim.gain.value = bassTrim();
+  const low = context.createBiquadFilter(); // всё, что ниже ~110 Гц
+  low.type = 'lowshelf';
+  low.frequency.value = 110;
+  low.gain.value = bass;
+  const clip = context.createWaveShaper();
+  clip.oversample = '2x';
+  clip.curve = bass ? SOFT_CLIP : null;
+  return { trim, low, clip };
+}
+
+function setBass({ trim, low, clip }, at) {
+  const curve = bass ? SOFT_CLIP : null;
+  if (clip.curve === null ? curve !== null : curve === null) clip.curve = curve;
+  trim.gain.setTargetAtTime(bassTrim(), at, 0.03);
+  low.gain.setTargetAtTime(bass, at, 0.12);
 }
 
 function buildGraph() {
   const context = new AudioContext();
   const gain = context.createGain();
-  // басс: поднимаем всё, что ниже ~110 Гц
-  const low = context.createBiquadFilter();
-  low.type = 'lowshelf';
-  low.frequency.value = 110;
-  low.gain.value = bass;
+  const { trim, low, clip } = bassStages(context);
+  const mix = context.createGain(); // сюда приходят и этот трек, и уходящий при плавном переходе
   // ограничитель не даёт усиленному звуку превратиться в треск
   const limiter = context.createDynamicsCompressor();
   limiter.threshold.value = -2;
@@ -81,11 +113,11 @@ function buildGraph() {
   limiter.release.value = 0.25;
   const fade = context.createGain(); // плавный переход между треками (crossfade.js)
   const eq = eqFilters(context);
-  const source = context.createMediaElementSource(audio).connect(fade).connect(gain).connect(low);
-  eq.reduce((from, filter) => from.connect(filter), low).connect(limiter).connect(context.destination);
+  context.createMediaElementSource(audio).connect(fade).connect(gain).connect(mix);
+  eq.reduce((from, filter) => from.connect(filter), mix).connect(limiter).connect(trim).connect(low).connect(clip).connect(context.destination);
   // после звонка или чужого видео система может приостановить звук: просыпаемся вместе с плеером
   context.onstatechange = () => { if (context.state !== 'running' && !audio.paused) context.resume().catch(() => {}); };
-  graph = { context, gain, low, fade, eq, total: 1 };
+  graph = { context, gain, mix, trim, low, clip, fade, eq, total: 1 };
 }
 
 // Уровень громкости трека: считаем один раз и запоминаем (он синхронизируется на другие устройства).

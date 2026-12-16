@@ -187,7 +187,7 @@ let renderedKey = ''; // какие настройки вшиты в то, чт�
 
 const soundKey = (track) => {
   const level = normalizing() ? levelGain(track.level || TYPICAL_LEVEL) : 1;
-  const total = level * boost * 10 ** (-bass * 0.35 / 20) * eqHeadroom();
+  const total = level * boost * eqHeadroom();
   return { total, key: `${track.id}|${total.toFixed(3)}|${bass}|${eqSignature()}` };
 };
 
@@ -237,11 +237,7 @@ async function processPcm(pcm, total) {
   source.buffer = pcm;
   const gain = context.createGain();
   gain.gain.value = total;
-  const low = context.createBiquadFilter();
-  low.type = 'lowshelf';
-  low.frequency.value = 110;
-  low.gain.value = bass;
-  const chain = [gain, low, ...(eqOn() ? eqFilters(context) : [])];
+  const chain = [gain, ...(eqOn() ? eqFilters(context) : [])];
   if (total > 1.001 || bass > 0 || eqOn()) { // тот же ограничитель, что на компьютере: громко, но без треска
     const limiter = context.createDynamicsCompressor();
     limiter.threshold.value = -2;
@@ -250,6 +246,10 @@ async function processPcm(pcm, total) {
     limiter.attack.value = 0.004;
     limiter.release.value = 0.25;
     chain.push(limiter);
+  }
+  if (bass > 0) { // басс после ограничителя, как на компьютере
+    const { trim, low, clip } = bassStages(context);
+    chain.push(trim, low, clip);
   }
   chain.reduce((from, to) => from.connect(to), source).connect(context.destination);
   source.start();
