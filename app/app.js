@@ -334,7 +334,7 @@ function visibleIds() {
     const inside = playlists.find((p) => p.id === selecting.target)?.tracks || [];
     return tracks.filter((t) => !inside.includes(t.id)).map((t) => t.id);
   }
-  if (view.name === 'liked') return liked().map((t) => t.id);
+  if (view.name === 'liked') return likedIds();
   if (view.name === 'top') return topTracks().map((t) => t.id);
   if (view.name === 'recent') return recentTracks().map((t) => t.id);
   if (view.name === 'playlist') {
@@ -505,7 +505,8 @@ function selectionBar() {
   return el('div', { className: 'selection' },
     pill('Отмена', stopSelecting),
     el('span', { textContent: `Выбрано: ${selecting.ids.size}` }),
-    confirm);
+    confirm,
+    ...(target ? [] : chosenActions()));
 }
 
 function openMenu(items, anchor) {
@@ -679,7 +680,8 @@ function playlistMore(p, ids, anchor, first = []) {
     p?.image && ['Убрать фото', () => removePhoto(p)],
     p && [p.pinned ? 'Открепить' : 'Закрепить наверху', () => togglePin(p)],
     // подменю открываем после этого нажатия, иначе оно тут же закроется
-    p && ids.length > 1 && ['Сортировать…', () => setTimeout(() => sortPlaylist(p, anchor))],
+    ids.length > 1 && ['Сортировать…', () => setTimeout(() => (p ? sortPlaylist(p, anchor) : sortLiked(anchor)))],
+    ids.length > 0 && ['Добавить в очередь', () => queueMany(ids)],
     '-',
     p && CONFIG.apiKey && [p.share ? 'Совместный доступ…' : 'Сделать совместным…', () => (p.share ? shareDialog2(p) : startSharing(p))],
     ids.length > 0 && ['Поделиться плейлистом (файлом)', () => sharePlaylist(p, ids)],
@@ -1134,15 +1136,20 @@ async function renamePlaylist(p) {
 
 async function deletePlaylist(p) {
   if (!await ask(`Удалить плейлист «${p.name}»? Треки останутся.`, '', false)) return;
-  await done(store('playlists', 'readwrite').delete(p.id));
-  markDeleted(p.id);
-  playlists = playlists.filter((x) => x !== p);
-  go({ name: 'home' });
+  deferDelete(`Плейлист «${p.name}» удалён`, () => {
+    playlists = playlists.filter((x) => x.id !== p.id);
+    go({ name: 'home' });
+  }, async () => {
+    await done(store('playlists', 'readwrite').delete(p.id));
+    markDeleted(p.id);
+    playlists = playlists.filter((x) => x.id !== p.id);
+    render();
+  });
 }
 
 async function deleteTrack(id) {
   if (!await ask(`Удалить «${byId(id).title}» везде? После синхронизации он удалится с Диска и с других устройств.`, '', false)) return;
-  await removeTrack(id);
+  removeWithUndo([id]);
 }
 
 async function removeTrack(id) {
@@ -1246,10 +1253,9 @@ function trackMenu(id, anchor) {
     playlistPickerOption([id]),
     open?.tracks.includes(id) && option('Убрать из этого плейлиста', async () => {
       if (open.share) return removeFromShared(open, id);
-      open.tracks = open.tracks.filter((x) => x !== id);
-      await savePlaylist(open);
-      render();
+      await removeFromPlaylist(open.id, id);
     }),
+    id === current && option('Показать в списке', revealCurrent),
     option(t.liked ? 'Убрать из любимых' : 'Добавить в любимые', () => toggleLike(id)),
     option('Играть следующим', () => addToQueue(id, true)),
     option('Добавить в очередь', () => addToQueue(id)),

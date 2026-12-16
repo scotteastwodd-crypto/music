@@ -478,3 +478,10 @@ html:not([data-theme="classic"]) .queue-head.top-head { background: #14141cf2; }
 .bar.recent { flex-wrap: wrap; }
 .found { width: 100%; }
 .found .round-cover { border-radius: 50%; }
+
+#toast button { margin-left: 14px; padding: 4px 12px; border: 0; border-radius: 14px; background: #111; color: #fff; font: inherit; font-size: 14px; font-weight: 700; }
+.selection { flex-wrap: wrap; justify-content: flex-start; gap: 8px; }
+.selection > span { flex: 1; }
+.selection .pill { margin: 0; padding: 8px 12px; background: #ffffff1c; font-size: 14px; }
+.selection .pill.danger { color: #ff6b6b; }
+@media (min-width: 761px) { #player:not(.idle) #now-title, #player:not(.idle) #now-cover { cursor: pointer; } }

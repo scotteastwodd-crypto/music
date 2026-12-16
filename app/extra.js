@@ -1,5 +1,6 @@
 'use strict';
-// Правка названия, свайпы на телефоне, автовоспроизведение и умный поиск.
+// Правка названия, свайпы на телефоне, автовоспроизведение, умный поиск,
+// действия с выбранными треками, отмена удаления и клавиши на ПК.
 
 // ---------- изменить название и исполнителя ----------
 function editTrack(id) {
@@ -241,3 +242,181 @@ function searchResults(input, fill) {
     ids.length ? trackList(ids) : (!who.length && !lists.length && empty('Ничего не найдено')),
   ];
 }
+
+// ---------- отмена удаления ----------
+function toastAction(text, label, run, ms = 7000) {
+  toast(text);
+  $('#toast').append(el('button', { textContent: label, onclick: (e) => { e.stopPropagation(); $('#toast').hidden = true; run(); } }));
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('#toast').hidden = true; }, ms);
+}
+
+// Удаляем не сразу: с экрана пропадает тут же, а из памяти устройства — когда вышло время на «Отменить».
+let pendingDelete = null;
+function flushDelete() {
+  const pending = pendingDelete;
+  pendingDelete = null;
+  if (!pending) return;
+  clearTimeout(pending.timer);
+  pending.commit().catch((e) => { console.error(e); toast('Не получилось удалить'); });
+}
+function deferDelete(message, hide, commit) {
+  flushDelete();
+  hide();
+  const pending = pendingDelete = { commit, timer: setTimeout(flushDelete, 7000) };
+  toastAction(message, 'Отменить', async () => {
+    if (pendingDelete !== pending) return;
+    clearTimeout(pending.timer);
+    pendingDelete = null;
+    await load(); // в памяти устройства всё на месте — просто читаем заново
+    render();
+    toast('Вернул');
+  });
+}
+// свернули или закрыли приложение — ждать отмены уже некому
+document.addEventListener('visibilitychange', () => { if (document.hidden) flushDelete(); });
+
+function removeWithUndo(ids) {
+  const gone = new Set(ids);
+  const one = ids.length === 1 && byId(ids[0]);
+  deferDelete(one ? `«${one.title}» удалён` : `Удалено треков: ${ids.length}`, () => {
+    if (gone.has(current)) { audio.pause(); audio.removeAttribute('src'); current = null; stopMedia(); document.body.classList.remove('full-player'); }
+    tracks = tracks.filter((t) => !gone.has(t.id));
+    render();
+  }, async () => {
+    for (const id of ids) await removeTrack(id);
+  });
+}
+
+async function removeFromPlaylist(playlistId, id) {
+  const playlist = playlists.find((p) => p.id === playlistId);
+  const at = playlist.tracks.indexOf(id);
+  playlist.tracks = playlist.tracks.filter((x) => x !== id);
+  await savePlaylist(playlist);
+  render();
+  toastAction('Убрано из плейлиста', 'Отменить', async () => {
+    const now = playlists.find((p) => p.id === playlistId);
+    if (!now || now.tracks.includes(id)) return;
+    now.tracks.splice(at, 0, id);
+    await savePlaylist(now);
+    render();
+  });
+}
+
+// ---------- действия с выбранными треками ----------
+function queueMany(ids) {
+  const list = ids.filter(playable);
+  if (!list.length) return toast('Нечего добавить: треки не скачаны, а интернета нет');
+  if (!current) return play(list[0], list);
+  const fresh = list.filter((id) => id !== current);
+  userQueue = [...userQueue.filter((id) => !fresh.includes(id)), ...fresh];
+  queueChanged();
+  toast(`Добавлено в очередь: ${fresh.length}`);
+}
+
+function chosenActions() {
+  const chosen = () => [...selecting.ids].filter(byId);
+  const allLiked = selecting.ids.size > 0 && chosen().every((id) => byId(id).liked);
+  const act = (text, run, extra = '') => pill(text, (e) => {
+    e.stopPropagation();
+    const ids = chosen();
+    if (!ids.length) return toast('Сначала отметь треки');
+    run(ids);
+  }, null, extra);
+  return [
+    act('В очередь', (ids) => { selecting = null; render(); queueMany(ids); }),
+    act(allLiked ? 'Из любимых' : '♥ В любимые', async (ids) => {
+      for (const id of ids) { const t = byId(id); t.liked = !allLiked; await saveTrack(t); }
+      selecting = null;
+      render();
+      toast(allLiked ? `Убрано из любимых: ${ids.length}` : `В любимых: ${ids.length}`);
+    }),
+    act('Удалить', async (ids) => {
+      if (!await ask(`Удалить выбранные треки (${ids.length}) везде? После синхронизации они удалятся с Диска и с других устройств.`, '', false)) return;
+      selecting = null;
+      removeWithUndo(ids);
+    }, 'danger'),
+  ];
+}
+
+// ---------- сортировка «Любимых» ----------
+const LIKED_SORTS = [['old', 'Сначала старые'], ['new', 'Сначала новые'], ['title', 'По названию'], ['artist', 'По исполнителю']];
+function likedIds() {
+  const list = [...liked()];
+  const by = (...fields) => (a, b) => fields.reduce((diff, f) => diff || String(a[f] || '').localeCompare(String(b[f] || ''), 'ru', { numeric: true, sensitivity: 'base' }), 0);
+  const mode = localStorage.likedSort || 'old';
+  if (mode === 'new') list.reverse();
+  if (mode === 'title') list.sort(by('title', 'artist'));
+  if (mode === 'artist') list.sort(by('artist', 'title'));
+  return list.map((t) => t.id);
+}
+function sortLiked(anchor) {
+  choices(LIKED_SORTS, localStorage.likedSort || 'old', (mode) => {
+    localStorage.likedSort = mode;
+    followOrder(likedIds());
+    render();
+  }, anchor);
+}
+
+// ---------- показать играющий трек ----------
+function revealCurrent() {
+  if (!current || !byId(current)) return;
+  listQuery = '';
+  selecting = null;
+  if (view.name === 'queue' || view.name === 'settings' || !visibleIds().includes(current)) {
+    // сначала список, из которого включили, потом все треки на главной
+    const own = context.filter((id) => !autoAdded.has(id));
+    const same = (ids) => ids.length === own.length && own.every((id) => ids.includes(id));
+    const playlist = playlists.find((p) => p.tracks.includes(current) && same(p.tracks.filter(byId)));
+    go(playlist ? { name: 'playlist', id: playlist.id }
+      : byId(current).liked && same(likedIds()) ? { name: 'liked' } : { name: 'home' });
+  } else {
+    document.body.classList.remove('full-player');
+  }
+  // список рисуется порциями — дорисовываем до нужного трека
+  listShown = { key: listKey(), count: visibleIds().indexOf(current) + 60 };
+  render();
+  const row = document.querySelector(`#main .row[data-id="${CSS.escape(current)}"]`);
+  if (!row) return;
+  row.scrollIntoView({ block: 'center' });
+  row.animate([{ background: 'var(--accent)' }, { background: 'transparent' }], { duration: 1100, easing: 'ease-in' });
+}
+for (const node of [$('#now-title'), $('#now-cover')]) {
+  node.addEventListener('click', () => { if (!isPhone()) revealCurrent(); });
+}
+
+// ---------- клавиши и боковая кнопка мыши на ПК ----------
+function nudgeVolume(by) {
+  const slider = $('#volume');
+  slider.value = Math.max(0, Math.min(100, Number(slider.value) + by));
+  slider.dispatchEvent(new Event('input'));
+  toast(`Громкость ${slider.value}%`);
+}
+const seekBy = (seconds) => { if (audio.duration) audio.currentTime = Math.max(0, Math.min(audio.duration - 0.5, audio.currentTime + seconds)); };
+
+document.addEventListener('keydown', (e) => {
+  if (document.querySelector('dialog[open]')) return;
+  if ((e.ctrlKey || e.metaKey) && e.code === 'KeyF') {
+    e.preventDefault();
+    if (view.name !== 'search') go({ name: 'search' });
+    return $('#main input.search')?.select();
+  }
+  if (e.key === 'Escape') {
+    if (!$('#menu').hidden || document.body.classList.contains('full-player') || selecting) window.handleBack();
+    else if (e.target.matches('input.search')) e.target.blur();
+    return;
+  }
+  if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); return void window.handleBack(); }
+  // в полях ввода и на ползунках стрелки работают как обычно
+  if (e.altKey || e.target.closest('input, textarea, select')) return;
+  const run = {
+    ArrowLeft: () => (e.ctrlKey ? step(-1) : seekBy(-5)),
+    ArrowRight: () => (e.ctrlKey ? step(1) : seekBy(5)),
+    ArrowUp: () => nudgeVolume(5),
+    ArrowDown: () => nudgeVolume(-5),
+  }[e.key];
+  if (!run) return;
+  e.preventDefault();
+  run();
+});
+document.addEventListener('mouseup', (e) => { if (e.button === 3) { e.preventDefault(); window.handleBack(); } });
