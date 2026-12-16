@@ -64,6 +64,7 @@ function arrange(anchor) {
 
 function setContext(id, list) {
   context = [...list];
+  autoAdded = new Set();
   userQueue = userQueue.filter((x) => x !== id);
   arrange(id);
 }
@@ -99,7 +100,12 @@ function nextTrack(auto) {
     position += 1;
     if (playable(plan[position])) return plan[position];
   }
-  if (!context.some(playable) || (auto && repeatMode === 'off')) return null;
+  if (auto && repeatMode === 'off') { // напрямую после перезапуска список мог ещё не продлиться
+    if (!continuePlaying()) return null;
+    position += 1;
+    return plan[position];
+  }
+  if (!context.some(playable)) return null;
   const last = plan[position];
   context = context.filter(byId);
   arrange(null);
@@ -150,7 +156,8 @@ function setOrder(value) {
 function setRepeat(value) {
   repeatMode = pick(REPEATS, value);
   localStorage.repeat = repeatMode;
-  renderPlayer();
+  if (repeatMode === 'off') { if (current) continuePlaying(); } else dropAutoplay();
+  render();
 }
 
 // маленький список с галочкой на выбранном
@@ -173,7 +180,9 @@ const QUEUE_SHOWN = 50;
 
 // откуда играет музыка: «Далее из …»
 function contextName() {
-  const same = (ids) => ids.length === context.length && context.every((id) => ids.includes(id));
+  if (autoAdded.has(current)) return 'автовоспроизведения';
+  const own = context.filter((id) => !autoAdded.has(id));
+  const same = (ids) => ids.length === own.length && own.every((id) => ids.includes(id));
   const playlist = playlists.find((p) => same(p.tracks.filter(byId)));
   if (playlist) return playlist.name;
   if (same(tracks.filter((t) => t.liked).map((t) => t.id))) return 'Любимые треки';

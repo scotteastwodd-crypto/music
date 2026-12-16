@@ -46,7 +46,7 @@ function applyVolume() {
   // на iPhone обработка вшивается в звук заранее (ios.js)
   if (IOS) return iosApplyVolume();
   const track = byId(current);
-  const level = normalizing() ? levelGain(track?.level || TYPICAL_LEVEL) : 1;
+  const level = normalizing() ? levelGain(Number.isFinite(track?.level) ? track.level : TYPICAL_LEVEL) : 1; // у полной тишины уровень не число
   // поднятый басс добавляет громкости: немного убавляем общий уровень, чтобы не упираться в ограничитель
   const total = level * boost * eqHeadroom();
   if (!graph && (total > 1.001 || bass > 0 || crossfadeSeconds() || eqOn())) buildGraph();

@@ -306,7 +306,7 @@ dialog::backdrop { animation: fade .25s; }
 dialog.where p { font-size: 17px; font-weight: 600; margin-bottom: 14px; overflow-wrap: anywhere; }
 .options { display: flex; flex-direction: column; gap: 8px; max-height: 55vh; overflow-y: auto; }
 .option { flex: none; min-height: 48px; padding: 10px 16px; border-radius: 14px; background: var(--hover); text-align: left; font-weight: 600; overflow-wrap: anywhere; }
-.option.accent { background: var(--accent); color: #06130e; }
+.option.accent, .option.primary { background: var(--accent); color: #06130e; }
 
 /* перетаскивание плейлистов */
 .movable { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
@@ -464,3 +464,17 @@ html:not([data-theme="classic"]) .queue-head.top-head { background: #14141cf2; }
 .row.queued .drag { touch-action: none; cursor: grab; color: var(--muted); }
 .row.moving { background: var(--hover); opacity: .9; }
 #queue-button.on { color: var(--accent); }
+
+/* «⋯» только в плеере на весь экран: в списках и на ПК меню открывается рядом с треком */
+#now-more { display: none; }
+@media (max-width: 760px) {
+  body.full-player #now-more { display: grid; position: absolute; top: 14px; right: 14px; font-size: 28px; color: #fff; }
+  .row.swiping { position: relative; }
+  .row.swiping::before { content: '＋ В очередь'; position: absolute; right: calc(100% + 10px); top: 50%; transform: translateY(-50%); white-space: nowrap; font-size: 13px; font-weight: 700; color: var(--muted); }
+  .row.swiping.ready::before { color: var(--accent); }
+}
+.edit label { display: flex; flex-direction: column; gap: 4px; margin: 0 0 12px; font-size: 13px; color: var(--muted); }
+.edit input { margin: 0; width: 100%; box-sizing: border-box; padding: 12px; border: 1px solid #ffffff30; border-radius: 10px; background: #ffffff10; color: inherit; font: inherit; font-size: 16px; }
+.bar.recent { flex-wrap: wrap; }
+.found { width: 100%; }
+.found .round-cover { border-radius: 50%; }

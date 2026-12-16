@@ -1,0 +1,243 @@
+'use strict';
+// Правка названия, свайпы на телефоне, автовоспроизведение и умный поиск.
+
+// ---------- изменить название и исполнителя ----------
+function editTrack(id) {
+  const t = byId(id);
+  if (!t) return;
+  const dialog = el('dialog', { className: 'where edit' });
+  const field = (label, value) => {
+    const input = el('input', { type: 'text', value, maxLength: 200, autocomplete: 'off' });
+    input.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); save(); } };
+    return [el('label', {}, el('span', { textContent: label }), input), input];
+  };
+  const [titleRow, title] = field('Название', t.title);
+  const [artistRow, artist] = field('Исполнитель', t.artist === 'Неизвестный исполнитель' ? '' : t.artist);
+  async function save() {
+    t.title = title.value.trim() || t.title;
+    t.artist = artist.value.trim() || 'Неизвестный исполнитель';
+    dialog.close();
+    await saveTrack(t);
+    if (id === current) {
+      if ('mediaSession' in navigator) {
+        const art = coverUrl(t);
+        navigator.mediaSession.metadata = new MediaMetadata({ title: t.title, artist: t.artist, artwork: art ? [{ src: art, sizes: '512x512', type: t.cover?.type || 'image/jpeg' }] : [] });
+      }
+      updateMedia(true);
+    }
+    render();
+    toast('Сохранено');
+  }
+  // «Исполнитель - Название» часто попадает в название целиком или поля перепутаны
+  const swap = el('button', { className: 'option', textContent: '⇅ Поменять местами', onclick: () => { [title.value, artist.value] = [artist.value, title.value]; } });
+  dialog.append(el('p', { textContent: 'Изменить трек' }), titleRow, artistRow,
+    el('div', { className: 'options' },
+      el('button', { className: 'option primary', textContent: 'Сохранить', onclick: save }), swap,
+      el('button', { className: 'option', textContent: 'Отмена', onclick: () => dialog.close() })));
+  dialog.onclose = () => setTimeout(() => dialog.remove(), 300);
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+// ---------- «⋯» в плеере на весь экран ----------
+$('#now-more').append(icon('more'));
+$('#now-more').onclick = (e) => { e.stopPropagation(); if (current) trackMenu(current, e.currentTarget); };
+
+// ---------- свайп по треку вправо — в очередь ----------
+let swipedRow = null;
+const rowUnder = (target) => (view.name !== 'queue' && !selecting ? target.closest?.('#main .row[data-id]') : null);
+const dropRow = () => {
+  const row = swipedRow;
+  swipedRow = null;
+  if (!row) return;
+  row.style.transition = 'transform .25s var(--ease)';
+  row.style.transform = '';
+  setTimeout(() => { row.style.transition = ''; row.classList.remove('swiping', 'ready'); }, 260);
+};
+swipeable(document.querySelector('#main'), {
+  allow: (target) => { swipedRow = isPhone() ? rowUnder(target) : null; return !!swipedRow && !target.closest('button'); },
+  move: ({ axis, dx }) => {
+    if (axis !== 'x' || dragging || dx <= 0 || !swipedRow) return;
+    swipedRow.classList.add('swiping');
+    swipedRow.classList.toggle('ready', dx > 80);
+    swipedRow.style.transform = `translateX(${Math.min(dx, 130)}px)`;
+  },
+  end: ({ axis, dx }, cancelled) => {
+    const row = swipedRow;
+    dropRow();
+    if (row && !cancelled && !dragging && axis === 'x' && dx > 80) addToQueue(row.dataset.id);
+  },
+});
+
+// ---------- свайп по мини-плееру или обложке — следующий и прошлый ----------
+function swipeTrack(dir) {
+  if (dir < 0 && audio.currentTime > 3) audio.currentTime = 0; // свайп назад сразу даёт прошлый трек, а не начало этого
+  step(dir);
+}
+const nowBox = document.querySelector('#player .now');
+swipeable(document.querySelector('#player'), {
+  allow: (target) => isPhone() && !!current && nowBox.contains(target) && !target.closest('button'),
+  move: ({ axis, dx }) => {
+    if (axis !== 'x') return;
+    nowBox.style.transform = `translateX(${dx * 0.6}px)`;
+    nowBox.style.opacity = String(1 - Math.min(Math.abs(dx) / 400, 0.6));
+  },
+  end: ({ axis, dx }, cancelled) => {
+    if (axis !== 'x') return;
+    if (!cancelled && Math.abs(dx) > 60) {
+      nowBox.style.transform = nowBox.style.opacity = '';
+      swipeTrack(dx < 0 ? 1 : -1);
+    } else {
+      slideBack(nowBox);
+    }
+  },
+});
+
+// ---------- автовоспроизведение ----------
+const autoplayOn = () => localStorage.autoplay !== 'off';
+let autoAdded = new Set();
+
+// Список кончается — дописываем продолжение: сначала тот же исполнитель, потом остальное из медиатеки.
+function continuePlaying() {
+  if (!autoplayOn() || repeatMode !== 'off' || userQueue.some(byId) || plan.slice(position + 1).some(playable)) return false;
+  const now = current || plan[position];
+  const planned = new Set(plan);
+  let pool = tracks.map((t) => t.id).filter((id) => !planned.has(id) && playable(id));
+  const fresh = !pool.length; // играла вся медиатека — начинаем новый круг
+  if (fresh) {
+    const lately = new Set(played.slice(-Math.min(15, Math.floor(tracks.length / 2))));
+    pool = tracks.map((t) => t.id).filter((id) => id !== now && playable(id) && !lately.has(id));
+  }
+  if (!pool.length) return false;
+  const artist = (byId(now)?.artist || '').toLowerCase();
+  const same = shuffled(pool.filter((id) => artist && artist !== 'неизвестный исполнитель' && byId(id).artist.toLowerCase() === artist)).slice(0, 5);
+  const picks = [...same, ...smartShuffled(pool.filter((id) => !same.includes(id)))].slice(0, 30);
+  if (fresh || position < 0) {
+    plan = byId(now) ? [now] : [];
+    context = [...plan];
+    position = plan.length - 1;
+  } else {
+    plan = plan.slice(0, position + 1);
+  }
+  plan.push(...picks);
+  context.push(...picks.filter((id) => !context.includes(id)));
+  for (const id of picks) autoAdded.add(id);
+  return true;
+}
+
+// включили повтор — дописанное убираем, чтобы повторялся только свой список
+function dropAutoplay() {
+  const ahead = new Set(plan.slice(position + 1).filter((id) => autoAdded.has(id)));
+  plan = plan.filter((id, i) => i <= position || !ahead.has(id));
+  context = context.filter((id) => !ahead.has(id));
+}
+
+function autoplaySwitch() {
+  const box = el('input', { type: 'checkbox', checked: autoplayOn() });
+  box.onchange = () => {
+    localStorage.autoplay = box.checked ? 'on' : 'off';
+    if (!box.checked) dropAutoplay(); else continuePlaying();
+    renderQueuePanel();
+  };
+  return el('label', { className: 'switch' }, box, el('span', { textContent: 'Автовоспроизведение: когда список кончился, играть дальше из медиатеки' }));
+}
+
+// ---------- умный поиск ----------
+const plain = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
+// не та раскладка: «цууклтв» → «weeknd», «rjh;» → «корж»
+const EN_KEYS = "qwertyuiop[]asdfghjkl;'zxcvbnm,.`";
+const RU_KEYS = 'йцукенгшщзхъфывапролджэячсмитьбюе';
+const swapLayout = (s) => [...s].map((c) => {
+  const en = EN_KEYS.indexOf(c);
+  if (en >= 0) return RU_KEYS[en];
+  const ru = RU_KEYS.indexOf(c);
+  return ru >= 0 ? EN_KEYS[ru] : c;
+}).join('');
+
+// «Костяк» слова для сравнения русского с английским: «викенд» и «weeknd» → «vknd»
+const bones = (word) => {
+  const s = sound(word.replace(/igh/g, 'ai').replace(/ee/g, 'i'));
+  return s && s.replace(/^[aeiou]+/, '*').replace(/(?!^)[aeiou]/g, '').replace(/(.)\1+/g, '$1');
+};
+const cyrillic = (s) => /[а-я]/.test(s);
+
+const wordCache = new Map();
+function words(text) {
+  let list = wordCache.get(text);
+  if (!list) {
+    list = plain(text).split(/[^\p{L}\p{N}$]+/u).filter(Boolean).map((w) => ({ w, s: sound(w), b: bones(w), ru: cyrillic(w) }));
+    wordCache.set(text, list);
+  }
+  return list;
+}
+
+// Насколько текст подходит под запрос: 3 — как написано, 2 — раскладка или «на слух», 1 — с опечаткой, 0 — нет.
+function matchScore(text, query) {
+  const q = plain(query);
+  if (!q) return 3;
+  const hay = plain(text);
+  if (hay.includes(q)) return 3;
+  const swapped = swapLayout(q);
+  if (swapped !== q && hay.includes(swapped)) return 2;
+  const have = words(text);
+  let score = 2;
+  for (const part of words(q)) {
+    if (hay.includes(part.w)) continue;
+    const bySound = part.s.length >= 2 && have.some((h) => h.s.startsWith(part.s)
+      || (part.ru !== h.ru && part.w.length >= 4 && part.b.length >= 3 && h.b.startsWith(part.b)));
+    if (bySound) continue;
+    if (part.s.length >= 4 && have.some((h) => wordLike(h.s, part.s) >= 0.66)) { score = 1; continue; }
+    return 0;
+  }
+  return score;
+}
+
+// Лучшие совпадения сверху. Похожее «с опечаткой» показываем, только если точного нет.
+function best(items, text, query) {
+  const scored = items.map((item, i) => ({ item, i, score: matchScore(text(item), query) })).filter((x) => x.score);
+  const sure = scored.filter((x) => x.score > 1);
+  return (sure.length ? sure : scored).sort((a, b) => b.score - a.score || a.i - b.i).map((x) => x.item);
+}
+const smartFind = (query) => best(tracks, (t) => `${t.title} ${t.artist}`, query).map((t) => t.id);
+
+const recentSearches = () => { try { return JSON.parse(localStorage.searches || '[]'); } catch { return []; } };
+function keepSearch() {
+  const q = query.trim();
+  if (q.length < 2) return;
+  localStorage.searches = JSON.stringify([q, ...recentSearches().filter((x) => plain(x) !== plain(q))].slice(0, 8));
+}
+// запрос запоминаем, когда по нему что-то открыли или включили
+document.querySelector('#main').addEventListener('click', (e) => {
+  if (view.name === 'search' && e.target.closest('.row[data-id], .found')) keepSearch();
+}, true);
+
+// что показать под строкой поиска: исполнители, плейлисты, треки
+function searchResults(input, fill) {
+  const q = query.trim();
+  if (!q) {
+    const recent = recentSearches();
+    const ids = visibleIds();
+    return [
+      recent.length > 0 && el('div', { className: 'bar recent' },
+        ...recent.map((text) => pill(text, () => { query = input.value = text; fill(); })),
+        el('button', { className: 'pill clear', textContent: '✕ Очистить', onclick: () => { delete localStorage.searches; fill(); } })),
+      ids.length ? trackList(ids) : empty('Ничего не найдено'),
+    ];
+  }
+  const ids = visibleIds();
+  const artists = [...new Set(tracks.map((t) => t.artist).filter((a) => a && a !== 'Неизвестный исполнитель'))];
+  const who = best(artists, (a) => a, q).slice(0, 5);
+  const lists = best(playlists, (p) => p.name, q).slice(0, 5);
+  const found = (name, sub, cover, open) => el('button', { className: 'pl big found', onclick: open },
+    cover, el('div', { className: 'meta' }, el('div', { className: 'title', textContent: name }), el('div', { className: 'sub', textContent: sub })));
+  return [
+    ...who.map((name) => {
+      const own = tracks.filter((t) => t.artist === name);
+      const pick = own.find((t) => t.cover);
+      return found(name, `Исполнитель · треков: ${own.length}`, coverEl(pick ? coverUrl(pick) : null, '☺', 'round-cover'),
+        () => { query = input.value = name; keepSearch(); fill(); });
+    }),
+    ...lists.map((p) => found(p.name, `Плейлист · ${p.tracks.length}`, playlistCover(p, ''), () => go({ name: 'playlist', id: p.id }))),
+    ids.length ? trackList(ids) : (!who.length && !lists.length && empty('Ничего не найдено')),
+  ];
+}

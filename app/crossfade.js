@@ -81,7 +81,7 @@ audio.addEventListener('timeupdate', () => {
   if (left <= seconds + 6) prepareGhost();
   if (left > seconds || left < 0.5) return;
   if (sleepAt && Date.now() + left * 1000 >= sleepAt) return; // таймер сна выключит раньше
-  if (!userQueue.some(byId) && !plan[position + 1] && repeatMode === 'off') return; // дальше ничего нет
+  if (!userQueue.some(byId) && !plan[position + 1] && repeatMode === 'off' && !continuePlaying()) return; // дальше ничего нет
   if (ghostFor !== current || !ghost?.url) return;
   startCrossfade(Math.min(seconds, left));
 });

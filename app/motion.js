@@ -58,18 +58,19 @@ function slideBack(node) {
 }
 
 const mainView = document.querySelector('#main');
+let onRow = false;
 const neighbour = (dx) => TABS[TABS.indexOf(view.name) + (dx < 0 ? 1 : -1)];
 swipeable(mainView, {
-  allow: (target) => isPhone() && !selecting && TABS.includes(view.name) && !target.closest('input[type=range], select'),
+  allow: (target) => { onRow = !!target.closest('.row[data-id]'); return isPhone() && !selecting && TABS.includes(view.name) && !target.closest('input[type=range], select'); },
   move: ({ axis, dx }) => {
-    if (axis !== 'x' || dragging) return;
+    if (axis !== 'x' || dragging || (dx > 0 && onRow)) return;
     const shift = neighbour(dx) ? dx * 0.55 : dx * 0.12; // на краю тянется туго
     mainView.style.transform = `translateX(${shift}px)`;
     mainView.style.opacity = String(1 - Math.min(Math.abs(shift) / 600, 0.35));
   },
   end: ({ axis, dx }, cancelled, took) => {
     if (axis !== 'x') return;
-    if (dragging) return slideBack(mainView);
+    if (dragging || (dx > 0 && onRow)) return slideBack(mainView);
     const next = neighbour(dx);
     const far = Math.abs(dx) > 90 || (Math.abs(dx) > 40 && took < 260);
     if (!cancelled && next && far) {

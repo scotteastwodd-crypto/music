@@ -294,6 +294,7 @@ async function play(id, list, back = false, { at = 0 } = {}) {
   applyVolume();
   measureTrack(id, file);
   audio.play().catch(() => toast('Не получилось воспроизвести файл'));
+  continuePlaying(); // последний в списке — сразу готовим продолжение
   saveSession();
   if ('mediaSession' in navigator) {
     const art = coverUrl(track);
@@ -340,8 +341,7 @@ function visibleIds() {
     return (playlists.find((p) => p.id === view.id)?.tracks || []).filter(byId);
   }
   if (view.name === 'search') {
-    const q = query.trim().toLowerCase();
-    return tracks.filter((t) => `${t.title} ${t.artist}`.toLowerCase().includes(q)).map((t) => t.id);
+    return smartFind(query);
   }
   return tracks.map((t) => t.id);
 }
@@ -444,6 +444,7 @@ function trackRow(id, i, ids, { context = ids, dates = false, plays = false } = 
       !selecting && el('span', { className: 'len', textContent: fmt(t.duration) }),
       !selecting && more,
       selecting && el('span', { className: 'check' }, chosen && icon('check')));
+    row.dataset.id = id;
     row.oncontextmenu = (e) => {
       if (selecting || touchPhone()) return;
       e.preventDefault();
@@ -910,6 +911,7 @@ function settingsScreen() {
     section('Музыка', musicSize(), datesSwitch()),
     section('Тема', themePicker()),
     storageSection(),
+    section('Воспроизведение', autoplaySwitch()),
     section('Звук', normalizeSwitch(), bassSelect(), !IOS && crossfadeSelect(), eqControls(),
       el('div', { className: 'sub', textContent: 'Басс поднимает низкие частоты у всех треков. Усиление громкости выбирается в плеере.'
         + (IOS ? ' На iPhone звук готовится перед включением трека, поэтому смена режима слышна через секунду.' : '') })),
@@ -926,10 +928,7 @@ function settingsScreen() {
 function searchScreen() {
   const input = el('input', { className: 'search', placeholder: 'Что хочешь послушать?', value: query });
   const results = el('div');
-  const fill = () => {
-    const found = visibleIds();
-    results.replaceChildren(found.length ? trackList(found) : empty('Ничего не найдено'));
-  };
+  const fill = () => results.replaceChildren(...searchResults(input, fill).filter(Boolean));
   input.oninput = () => { query = input.value; fill(); };
   fill();
   return [el('header', { className: 'top' }, el('h1', { textContent: 'Поиск' })), input, results];
@@ -968,7 +967,7 @@ function playlistScreen(ids) {
 let listQuery = '';
 const matches = (id, q) => {
   const t = byId(id);
-  return `${t.title} ${t.artist}`.toLowerCase().includes(q);
+  return matchScore(`${t.title} ${t.artist}`, q) > 1;
 };
 
 function playlistTracks(ids, playlist) {
@@ -1245,7 +1244,7 @@ function trackMenu(id, anchor) {
     el('div', { className: 'menu-head' }, coverEl(coverUrl(t)),
       el('div', { className: 'meta' }, el('div', { className: 'title', textContent: t.title }), el('div', { className: 'sub', textContent: t.artist }))),
     playlistPickerOption([id]),
-    open && option('Убрать из этого плейлиста', async () => {
+    open?.tracks.includes(id) && option('Убрать из этого плейлиста', async () => {
       if (open.share) return removeFromShared(open, id);
       open.tracks = open.tracks.filter((x) => x !== id);
       await savePlaylist(open);
@@ -1256,6 +1255,7 @@ function trackMenu(id, anchor) {
     option('Добавить в очередь', () => addToQueue(id)),
     el('hr'),
     option('Все треки исполнителя', () => { query = t.artist; go({ name: 'search' }); }),
+    option('Изменить название…', () => editTrack(id)),
     option(t.cover ? 'Сменить обложку…' : 'Найти обложку…', () => pickCover(id)),
     option(isAndroidApp() || canShareFiles() ? 'Отправить файлом' : 'Сохранить файлом', () => shareTrack(id)),
     isAndroidApp() && option('Поставить на звонок или будильник…', () => setTimeout(() => ringtoneMenu(id, anchor))),
@@ -1378,6 +1378,8 @@ document.addEventListener('drop', (e) => {
   audio.volume = userVolume;
   boostSelect();
   try {
+    // хранилище может открыться раньше, чем догрузятся остальные файлы приложения — ждём их
+    if (document.readyState === 'loading') await new Promise((ok) => addEventListener('DOMContentLoaded', ok, { once: true }));
     await openDb();
     await load();
     restoreSession();
