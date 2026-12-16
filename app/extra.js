@@ -3,7 +3,7 @@
 // действия с выбранными треками, отмена удаления и клавиши на ПК.
 
 // ---------- изменить название и исполнителя ----------
-function editTrack(id) {
+function editTrack(id, unnamed = false) {
   const t = byId(id);
   if (!t) return;
   const dialog = el('dialog', { className: 'where edit' });
@@ -12,7 +12,7 @@ function editTrack(id) {
     input.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); save(); } };
     return [el('label', {}, el('span', { textContent: label }), input), input];
   };
-  const [titleRow, title] = field('Название', t.title);
+  const [titleRow, title] = field('Название', unnamed ? '' : t.title);
   const [artistRow, artist] = field('Исполнитель', t.artist === 'Неизвестный исполнитель' ? '' : t.artist);
   async function save() {
     t.title = title.value.trim() || t.title;
@@ -31,13 +31,14 @@ function editTrack(id) {
   }
   // «Исполнитель - Название» часто попадает в название целиком или поля перепутаны
   const swap = el('button', { className: 'option', textContent: '⇅ Поменять местами', onclick: () => { [title.value, artist.value] = [artist.value, title.value]; } });
-  dialog.append(el('p', { textContent: 'Изменить трек' }), titleRow, artistRow,
+  dialog.append(el('p', { textContent: unnamed ? 'В файле нет названия. Как назвать трек?' : 'Изменить трек' }), titleRow, artistRow,
     el('div', { className: 'options' },
       el('button', { className: 'option primary', textContent: 'Сохранить', onclick: save }), swap,
       el('button', { className: 'option', textContent: 'Отмена', onclick: () => dialog.close() })));
-  dialog.onclose = () => setTimeout(() => dialog.remove(), 300);
+  const closed = new Promise((ok) => { dialog.onclose = () => { setTimeout(() => dialog.remove(), 300); ok(); }; });
   document.body.append(dialog);
   dialog.showModal();
+  return closed;
 }
 
 // ---------- «⋯» в плеере на весь экран ----------

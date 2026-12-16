@@ -384,11 +384,13 @@ window.takeSharedFiles = async () => {
   try {
     const { files = [] } = await nativeTools('takeShared');
     if (!files.length) return;
-    toast(files.length > 1 ? `Получено файлов: ${files.length}, добавляю…` : `Добавляю «${files[0].name}»…`);
+    toast(files.length > 1 ? `Получено файлов: ${files.length}, добавляю…` : `Добавляю «${files[0].title || files[0].name}»…`);
     const list = [];
     for (const f of files) {
       const blob = await fetch(window.Capacitor.convertFileSrc(f.path)).then((r) => r.blob());
-      list.push(new File([blob], f.name, { type: f.mime || blob.type || '' }));
+      const file = new File([blob], f.name, { type: f.mime || blob.type || '' });
+      file.meta = { title: f.title?.trim(), artist: f.artist?.trim() };
+      list.push(file);
     }
     await addFiles(list);
   } catch (e) {

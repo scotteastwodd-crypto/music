@@ -191,6 +191,9 @@ function qualityControls() {
 }
 
 // ---------- добавление файлов ----------
+// «3423254325123412.mp3», «-60891_45.m4a» — так называют файлы мессенджеры
+const isCodeName = (name) => /^(?:file[_ ]?)?[-\d_ .()]{6,}$/i.test(name.replace(/\.[^.]+$/, ''));
+
 async function addFiles(fileList) {
   const lists = [...fileList].filter(isPlaylistFile); // присланные плейлисты
   for (const file of lists) await importPlaylist(file);
@@ -200,6 +203,7 @@ async function addFiles(fileList) {
   const target = view.name === 'playlist' ? playlists.find((p) => p.id === view.id) : null;
   let added = 0, skipped = 0, failed = 0;
   const chosen = []; // всё, что человек сейчас выбрал: потом спросим, куда положить
+  const unnamed = []; // без названия: имя файла из одних цифр и тегов нет
 
   for (const file of files) {
     try {
@@ -219,8 +223,8 @@ async function addFiles(fileList) {
         track = {
           compressed: stored !== file, storedSize: stored.size,
           id: crypto.randomUUID(),
-          title: tags.title || (rest.length ? rest.join(' - ') : name),
-          artist: tags.artist || (rest.length ? first : 'Неизвестный исполнитель'),
+          title: tags.title || file.meta?.title || (rest.length ? rest.join(' - ') : name),
+          artist: tags.artist || file.meta?.artist || (rest.length ? first : 'Неизвестный исполнитель'),
           cover: tags.cover || null,
           duration, fileName: file.name, size: file.size, liked: false, ...(video && { video: true }), added: Date.now() + added,
           ...(stored.level && { level: stored.level }),
@@ -230,6 +234,7 @@ async function addFiles(fileList) {
         tracks.push(track);
         onDevice.add(track.id);
         added++;
+        if (!tags.title && !file.meta?.title && isCodeName(file.name)) unnamed.push(track.id);
       }
       chosen.push(track.id);
     } catch (e) {
@@ -241,6 +246,7 @@ async function addFiles(fileList) {
   render();
   if (added && view.name === 'home') scrollToNewest(); // новые треки внизу списка
   toast(`Добавлено: ${added}` + (skipped ? `, уже были: ${skipped}` : '') + (failed ? `, не открылись: ${failed}` : ''));
+  if (unnamed.length <= 5) for (const id of unnamed) await editTrack(id, true);
   if (chosen.length) await askDestination([...new Set(chosen)], target?.id);
 }
 
