@@ -341,7 +341,7 @@ function chosenActions() {
 }
 
 // ---------- сортировка «Любимых» ----------
-const LIKED_SORTS = [['old', 'Сначала старые'], ['new', 'Сначала новые'], ['title', 'По названию'], ['artist', 'По исполнителю']];
+const LIKED_SORTS = [['old', 'Сначала старые'], ['new', 'Сначала новые'], ['title', 'По названию'], ['artist', 'По исполнителю'], ['short', 'Сначала короткие'], ['long', 'Сначала длинные']];
 function likedIds() {
   const list = [...liked()];
   const by = (...fields) => (a, b) => fields.reduce((diff, f) => diff || String(a[f] || '').localeCompare(String(b[f] || ''), 'ru', { numeric: true, sensitivity: 'base' }), 0);
@@ -349,6 +349,8 @@ function likedIds() {
   if (mode === 'new') list.reverse();
   if (mode === 'title') list.sort(by('title', 'artist'));
   if (mode === 'artist') list.sort(by('artist', 'title'));
+  if (mode === 'short') list.sort((a, b) => (a.duration || 0) - (b.duration || 0));
+  if (mode === 'long') list.sort((a, b) => (b.duration || 0) - (a.duration || 0));
   return list.map((t) => t.id);
 }
 function sortLiked(anchor) {
@@ -421,3 +423,22 @@ document.addEventListener('keydown', (e) => {
   run();
 });
 document.addEventListener('mouseup', (e) => { if (e.button === 3) { e.preventDefault(); window.handleBack(); } });
+
+// ---------- скорость воспроизведения ----------
+const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+let playSpeed = SPEEDS.includes(+localStorage.speed) ? +localStorage.speed : 1;
+
+function applySpeed() {
+  audio.defaultPlaybackRate = audio.playbackRate = playSpeed;
+  const label = `${String(playSpeed).replace('.', ',')}×`;
+  $('#speed').textContent = label;
+  $('#speed').classList.toggle('on', playSpeed !== 1);
+  $('#speed').title = `Скорость: ${label}`;
+}
+audio.addEventListener('loadedmetadata', () => { audio.playbackRate = playSpeed; });
+$('#speed').onclick = (e) => {
+  e.stopPropagation();
+  choices(SPEEDS.map((s) => [s, s === 1 ? 'Обычная (1×)' : `${String(s).replace('.', ',')}×`]), playSpeed,
+    (s) => { playSpeed = s; localStorage.speed = s; applySpeed(); }, e.currentTarget);
+};
+applySpeed();

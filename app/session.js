@@ -11,7 +11,7 @@ function saveSession() {
   localStorage[SESSION_KEY] = JSON.stringify({
     current,
     time: audio.getAttribute('src') ? audio.currentTime || 0 : resumeAt || 0,
-    context, plan, position, userQueue, loops, played: played.slice(-50),
+    context, plan, position, userQueue, loops, modeKey, played: played.slice(-50),
   });
 }
 
@@ -24,6 +24,7 @@ function restoreSession() {
   plan = (saved.plan || []).filter(byId);
   position = plan.indexOf(anchor);
   loops = saved.loops ?? context.length > 1;
+  modeKey = saved.modeKey || '';
   userQueue = (saved.userQueue || []).filter(byId);
   played = (saved.played || []).filter(byId);
   current = saved.current;

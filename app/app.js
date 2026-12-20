@@ -269,7 +269,7 @@ function askDestination(ids, openId) {
     playlist.tracks.push(...fresh);
     await savePlaylist(playlist);
     render();
-    toast(`Добавлено в «${playlist.name}»: ${fresh.length}`);
+    toast(addedMessage(playlist, fresh.length, ids.length));
   };
   const open = playlists.find((p) => p.id === openId);
   dialog.append(
@@ -494,13 +494,20 @@ function select(target = null) {
 
 const stopSelecting = () => { selecting = null; render(); };
 
+// Что сказать после добавления: треки, которые уже есть в плейлисте, второй раз не кладём
+function addedMessage(playlist, fresh, total) {
+  if (!fresh) return total > 1 ? `Все эти треки уже в «${playlist.name}»` : `Этот трек уже в «${playlist.name}»`;
+  return `Добавлено в «${playlist.name}»` + (total > 1 ? `: ${fresh}` : '') + (total > fresh ? `, уже были: ${total - fresh}` : '');
+}
+
 async function addChosen(playlist) {
   const added = [...selecting.ids].filter((id) => !playlist.tracks.includes(id));
+  const total = selecting.ids.size;
   playlist.tracks.push(...added);
   await savePlaylist(playlist);
   selecting = null;
   go({ name: 'playlist', id: playlist.id });
-  toast(`Добавлено в «${playlist.name}»: ${added.length}`);
+  toast(addedMessage(playlist, added.length, total));
 }
 
 function selectionBar() {
@@ -597,6 +604,12 @@ function sortPlaylist(p, anchor) {
     }
     return 0;
   });
+  const byNumber = (field, dir) => [...p.tracks].sort((a, b) => {
+    const x = byId(a);
+    const y = byId(b);
+    if (!x || !y) return !x - !y;
+    return ((x[field] || 0) - (y[field] || 0)) * dir;
+  });
   const restore = () => {
     const before = JSON.parse(localStorage[orderKey(p)]).filter((id) => p.tracks.includes(id));
     delete localStorage[orderKey(p)];
@@ -606,6 +619,11 @@ function sortPlaylist(p, anchor) {
     ['Перемешать', () => change(shuffled(p.tracks), 'Плейлист перемешан')],
     ['По названию', () => change(by('title', 'artist'), 'Отсортировано по названию')],
     ['По исполнителю', () => change(by('artist', 'title'), 'Отсортировано по исполнителю')],
+    ['Сначала новые (по дате добавления)', () => change(byNumber('added', -1), 'Сначала новые')],
+    ['Сначала старые', () => change(byNumber('added', 1), 'Сначала старые')],
+    ['Сначала короткие', () => change(byNumber('duration', 1), 'Сначала короткие')],
+    ['Сначала длинные', () => change(byNumber('duration', -1), 'Сначала длинные')],
+    ['Чаще слушаю — выше', () => change(byNumber('plays', -1), 'Сначала самые слушаемые')],
     ['Перевернуть список', () => change([...p.tracks].reverse(), 'Список перевёрнут')],
     ...(localStorage[orderKey(p)] ? [['Вернуть прежний порядок', restore]] : []),
   ], anchor);
@@ -706,6 +724,8 @@ function playlistMore(p, ids, anchor, first = []) {
 // Перемешать и играть: включает перемешивание (умное остаётся умным)
 function shufflePlay(ids) {
   if (order !== 'smart' && order !== 'shuffle') { order = 'shuffle'; localStorage.order = order; }
+  modeKey = modeKeyNow();
+  rememberModes();
   startList(ids);
 }
 
@@ -1059,6 +1079,7 @@ function renderPlayer() {
   const url = coverUrl(t);
   $('#now-cover').style.backgroundImage = url ? `url("${url}")` : '';
   $('#now-cover').textContent = url ? '' : '♪';
+  setIcon($('#now-add'), 'plus');
   setIcon($('#now-like'), t?.liked ? 'heartFull' : 'heart');
   $('#now-like').classList.toggle('on', !!t?.liked);
   setIcon($('#order'), { list: 'inOrder', reverse: 'reverse', shuffle: 'shuffle', smart: 'shuffle' }[order]);
@@ -1204,7 +1225,8 @@ function playlistPicker(ids, close) {
       onclick: async () => {
         close();
         if (has(p)) {
-          if (ids.length > 1) return toast(`Эти треки уже в «${p.name}»`);
+          if (ids.length > 1) return toast(addedMessage(p, 0, ids.length));
+          if (!await ask(`«${byId(ids[0]).title}» уже в «${p.name}». Убрать его оттуда?`, '', false)) return;
           p.tracks = p.tracks.filter((x) => x !== ids[0]);
           await savePlaylist(p);
           render();
@@ -1214,7 +1236,7 @@ function playlistPicker(ids, close) {
         p.tracks.push(...fresh);
         await savePlaylist(p);
         render();
-        toast(`Добавлено в «${p.name}»` + (ids.length > 1 ? `: ${fresh.length}` : ''));
+        toast(addedMessage(p, fresh.length, ids.length));
       },
     }, playlistCover(p), el('span', { className: 'name', textContent: p.name }), has(p) && el('span', { className: 'check', textContent: '✓' }))),
     found.length ? null : el('div', { className: 'sub', textContent: q ? 'Такого плейлиста нет' : 'Плейлистов пока нет' }));
@@ -1320,6 +1342,7 @@ $('#repeat').onclick = (e) => { e.stopPropagation(); chooseRepeat(e.currentTarge
 $('#queue-button').onclick = () => toggleQueue();
 $('#sleep-button').onclick = (e) => { e.stopPropagation(); sleepMenu(e.currentTarget); };
 $('#now-like').onclick = () => toggleLike(current);
+$('#now-add').onclick = (e) => { e.stopPropagation(); if (current) playlistSheet([current]); };
 $('#seek').oninput = (e) => { if (audio.duration) audio.currentTime = e.target.value / 1000 * audio.duration; };
 $('#volume').oninput = (e) => { userVolume = e.target.value / 100; localStorage.volume = e.target.value; applyVolume(); };
 
@@ -1348,7 +1371,7 @@ if ('mediaSession' in navigator) {
   let shownAt = 0;
   const position = () => {
     if (!audio.duration || !isFinite(audio.duration)) return;
-    try { navigator.mediaSession.setPositionState({ duration: audio.duration, position: Math.min(audio.currentTime, audio.duration), playbackRate: 1 }); } catch { /* пропускаем */ }
+    try { navigator.mediaSession.setPositionState({ duration: audio.duration, position: Math.min(audio.currentTime, audio.duration), playbackRate: audio.playbackRate || 1 }); } catch { /* пропускаем */ }
   };
   audio.addEventListener('timeupdate', () => { if (Date.now() - shownAt > 5000) { shownAt = Date.now(); position(); } });
   for (const name of ['loadedmetadata', 'seeked', 'play', 'pause']) audio.addEventListener(name, position);

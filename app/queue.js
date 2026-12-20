@@ -13,6 +13,22 @@ let plan = [];      // тот же список в порядке проигры
 let position = -1;  // где мы в plan
 let userQueue = []; // добавленное вручную: играет раньше списка
 let played = [];    // для кнопки «назад»
+// Порядок и повтор запоминаем отдельно для каждого плейлиста и «Любимых»
+let modeKey = '';
+const modeKeyNow = () => (view.name === 'playlist' ? 'p:' + view.id : view.name === 'liked' ? 'liked' : '');
+const savedModes = () => { try { return JSON.parse(localStorage.listModes || '{}'); } catch { return {}; } };
+function rememberModes() {
+  if (!modeKey) return;
+  localStorage.listModes = JSON.stringify({ ...savedModes(), [modeKey]: { order, repeat: repeatMode } });
+}
+function applyModes(key) {
+  const mode = key && savedModes()[key];
+  if (!mode) return;
+  order = pick(ORDERS, mode.order);
+  repeatMode = pick(REPEATS, mode.repeat);
+  localStorage.order = order;
+  localStorage.repeat = repeatMode;
+}
 let loops = false;  // свой список (плейлист, любимые): кончился — начинается заново, а не дописывается из медиатеки
 
 function shuffled(ids) {
@@ -65,6 +81,8 @@ function arrange(anchor) {
 
 function setContext(id, list) {
   context = [...list];
+  modeKey = modeKeyNow();
+  applyModes(modeKey);
   // найденное поиском и одиночный трек продолжаются автовоспроизведением
   loops = view.name !== 'search' && (list.length > 1 || view.name === 'playlist' || view.name === 'liked');
   autoAdded = new Set();
@@ -82,6 +100,7 @@ function followOrder(ids) {
 // Кнопка «Играть» у списка: с чего начать при выбранном порядке.
 function startList(ids) {
   if (!ids.length) return;
+  applyModes(modeKeyNow());
   const first = order === 'reverse' ? ids[ids.length - 1] : order === 'smart' ? smartShuffled(ids)[0] : order === 'shuffle' ? shuffled(ids)[0] : ids[0];
   play(first, ids);
 }
@@ -152,6 +171,7 @@ function forgetTrack(id) {
 function setOrder(value) {
   order = pick(ORDERS, value);
   localStorage.order = order;
+  rememberModes();
   if (context.length) arrange(plan[position] ?? current);
   render();
 }
@@ -159,6 +179,7 @@ function setOrder(value) {
 function setRepeat(value) {
   repeatMode = pick(REPEATS, value);
   localStorage.repeat = repeatMode;
+  rememberModes();
   if (repeatMode === 'off') { if (current) continuePlaying(); } else dropAutoplay();
   render();
 }

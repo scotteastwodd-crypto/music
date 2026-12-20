@@ -52,6 +52,7 @@ async function startCrossfade(seconds) {
   const g = ghostPlayer();
   try {
     g.audio.currentTime = audio.currentTime;
+    g.audio.playbackRate = audio.playbackRate;
     const now = context.currentTime;
     g.gain.gain.cancelScheduledValues(now);
     g.gain.gain.setValueAtTime(graph.total, now);
