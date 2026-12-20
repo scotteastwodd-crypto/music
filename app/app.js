@@ -751,6 +751,7 @@ function homeScreen(ids) {
     iosInstallHint(),
     update,
     window.desktop && !account && el('button', { className: 'google-login', textContent: 'Войти через Google', onclick: (e) => { e.stopPropagation(); openAccount(e.currentTarget); } }),
+    continueCard(),
     el('div', { className: 'cards' },
       tile('Любимые треки', coverEl(null, '♥', 'small liked'), () => go({ name: 'liked' })),
       tracks.some((t) => t.plays) && tile('Часто слушаю', coverEl(null, '★', 'small top'), () => go({ name: 'top' })),
@@ -972,22 +973,64 @@ function draggable(node, key, group, dropped) {
   return node;
 }
 
+const LIB_FILTERS = [['all', 'Всё'], ['playlists', 'Плейлисты'], ['artists', 'Исполнители'], ['downloaded', 'Скачанное']];
+const LIB_SORTS = [['mine', 'Мой порядок'], ['name', 'По алфавиту'], ['new', 'Сначала новые']];
+const libChoice = (key, list) => (list.some(([id]) => id === localStorage[key]) ? localStorage[key] : list[0][0]);
+
+function artistList(sort) {
+  const by = new Map();
+  for (const t of tracks) {
+    const name = t.artist || 'Неизвестный исполнитель';
+    const a = by.get(name) || { name, count: 0, cover: null, last: 0 };
+    a.count++;
+    a.cover ||= t.cover ? t : null;
+    a.last = Math.max(a.last, t.added || 0);
+    by.set(name, a);
+  }
+  const list = [...by.values()];
+  return sort === 'new' ? list.sort((a, b) => b.last - a.last) : list.sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+}
+
 function libraryScreen() {
+  const filter = libChoice('libFilter', LIB_FILTERS);
+  const sort = libChoice('libSort', LIB_SORTS);
   const item = (name, sub, cover, open) => el('button', { className: 'pl big', onclick: open },
     cover,
     el('div', { className: 'meta' },
       el('div', { className: 'title', textContent: name }),
       el('div', { className: 'sub', textContent: sub })));
-  return [
-    el('header', { className: 'top' }, avatar(), el('h1', { textContent: 'Моя медиатека' }),
-      iconButton('plus', 'Создать плейлист', (e) => newPlaylistMenu(e.currentTarget))),
-    item('Любимые треки', `Плейлист · ${liked().length}`, coverEl(null, '♥', 'liked'), () => go({ name: 'liked' })),
+  const playlistItem = (p) => item(p.name, `${p.pinned ? '📌 ' : ''}Плейлист · ${p.tracks.length}`, playlistCover(p, ''), () => go({ name: 'playlist', id: p.id }));
+  const likedItem = item('Любимые треки', `Плейлист · ${liked().length}`, coverEl(null, '♥', 'liked'), () => go({ name: 'liked' }));
+  const smart = [
     item('Часто слушаю', `Топ · ${topTracks().length}`, coverEl(null, '★', 'top'), () => go({ name: 'top' })),
     item('Недавно играли', `История · ${recentTracks().length}`, coverEl(null, '↺', 'recent'), () => go({ name: 'recent' })),
     freshTracks().length > 0 && item('Недавно добавленные', `Новое · ${freshTracks().length}`, coverEl(null, '✦', 'recent'), () => go({ name: 'fresh' })),
     forgottenTracks().length > 0 && item('Давно не слушал', `Забытое · ${forgottenTracks().length}`, coverEl(null, '⌛', 'top'), () => go({ name: 'forgotten' })),
-    ...withFolders((p) => movablePlaylist(item(p.name, `${p.pinned ? '📌 ' : ''}Плейлист · ${p.tracks.length}`, playlistCover(p, ''), () => go({ name: 'playlist', id: p.id })), p)),
-    playlists.length > 1 && el('div', { className: 'sub hint', textContent: 'Зажми плейлист и перетащи выше или ниже. Закрепить можно внутри плейлиста.' }),
+  ];
+  const chips = el('div', { className: 'chips' },
+    ...LIB_FILTERS.map(([id, name]) => el('button', { className: 'chip' + (id === filter ? ' on' : ''), textContent: name, onclick: () => { localStorage.libFilter = id; render(); } })));
+  const sorter = filter !== 'downloaded' && el('div', { className: 'bar' },
+    pill(`${LIB_SORTS.find(([id]) => id === sort)[1]} ▾`, (e) => { e.stopPropagation(); choices(LIB_SORTS, sort, (value) => { localStorage.libSort = value; render(); }, e.currentTarget); }));
+  const flat = sort !== 'mine'; // по алфавиту и по дате перетаскивать нельзя
+  const ordered = [...playlists].sort(sort === 'name' ? (a, b) => a.name.localeCompare(b.name, 'ru') : (a, b) => (b.created || 0) - (a.created || 0));
+  let body;
+  if (filter === 'artists') {
+    const list = artistList(sort);
+    body = list.length ? list.map((a) => item(a.name, `Треков: ${a.count}`, coverEl(a.cover ? coverUrl(a.cover) : null, '☺', 'round-cover'), () => { query = a.name; go({ name: 'search' }); }))
+      : [empty('Пока нет треков')];
+  } else if (filter === 'downloaded') {
+    const ids = tracks.filter((t) => onDevice.has(t.id)).map((t) => t.id);
+    body = [el('div', { className: 'sub hint', textContent: `На этом устройстве: ${ids.length} из ${tracks.length}` }),
+      ids.length ? trackList(ids) : empty('Пока ничего не скачано на это устройство')];
+  } else {
+    body = [likedItem, ...(filter === 'all' ? smart : []),
+      ...(flat ? ordered.map(playlistItem) : withFolders((p) => movablePlaylist(playlistItem(p), p))),
+      !flat && playlists.length > 1 && el('div', { className: 'sub hint', textContent: 'Зажми плейлист и перетащи выше или ниже. Закрепить можно внутри плейлиста.' })];
+  }
+  return [
+    el('header', { className: 'top' }, avatar(), el('h1', { textContent: 'Моя медиатека' }),
+      iconButton('plus', 'Создать плейлист', (e) => newPlaylistMenu(e.currentTarget))),
+    chips, sorter, ...body,
   ];
 }
 

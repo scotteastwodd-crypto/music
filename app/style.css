@@ -517,3 +517,15 @@ html:not([data-theme="classic"]) .queue-head.top-head { background: #14141cf2; }
 #queue-panel .search.small, #main .search.small { margin: 8px 0; }
 .trim-box { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; }
 .share-people .person .pill { white-space: nowrap; }
+
+/* ---------- «Продолжить слушать» и фильтры медиатеки ---------- */
+.continue { position: relative; display: flex; align-items: center; gap: 12px; width: 100%; margin: 6px 0 14px; padding: 10px 14px 12px; border-radius: 14px; background: var(--card); text-align: left; overflow: hidden; }
+.continue:hover { background: var(--hover); }
+.continue .meta { flex: 1; min-width: 0; }
+.continue .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+.continue .sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.continue-play { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--accent); color: #06130e; }
+.continue-line { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--accent); }
+.chips { display: flex; gap: 8px; overflow-x: auto; padding: 4px 0 10px; scrollbar-width: none; }
+.chip { padding: 7px 14px; border-radius: 999px; background: var(--hover); white-space: nowrap; font-weight: 600; }
+.chip.on { background: var(--accent); color: #06130e; }

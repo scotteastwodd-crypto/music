@@ -100,3 +100,22 @@ window.handleBack = () => {
   if (view.name !== 'home') { go({ name: 'home' }, true); return true; }
   return false;
 };
+
+// ---------- «Продолжить слушать» на главной ----------
+// Карточка с тем, что играло последним: нажал — и музыка продолжается с того же места.
+function continueCard() {
+  const t = byId(current);
+  if (!t || !audio.paused) return null; // пока играет, есть плеер внизу
+  const at = audio.getAttribute('src') && !audio.src.startsWith('data:') ? audio.currentTime || 0 : resumeAt || 0;
+  const part = t.duration ? Math.min(1, at / t.duration) : 0;
+  const line = el('div', { className: 'continue-line' });
+  line.style.width = `${part * 100}%`;
+  return el('button', { className: 'continue', onclick: () => { toggle(); setTimeout(render, 500); } },
+    coverEl(coverUrl(t)),
+    el('div', { className: 'meta' },
+      el('div', { className: 'sub', textContent: 'Продолжить слушать' }),
+      el('div', { className: 'title', textContent: t.title }),
+      el('div', { className: 'sub', textContent: `${t.artist} · ${fmt(at)} из ${fmt(t.duration)}` })),
+    el('span', { className: 'continue-play' }, icon('play')),
+    line);
+}
