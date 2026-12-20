@@ -221,20 +221,36 @@ function queueChanged() {
 }
 
 function removeQueued(id) {
+  const at = userQueue.indexOf(id);
   userQueue = userQueue.filter((x) => x !== id);
   queueChanged();
+  toastAction('Убрано из очереди', 'Отменить', () => {
+    if (userQueue.includes(id)) return;
+    userQueue.splice(Math.min(at, userQueue.length), 0, id);
+    queueChanged();
+  });
 }
 
 // убрать из «Далее»: только из текущего проигрывания, плейлист не меняется
 function removeUpNext(id) {
+  const at = plan.indexOf(id, position + 1);
   plan = plan.filter((x, i) => i <= position || x !== id);
   queueChanged();
+  toastAction('Убрано из «Далее»', 'Отменить', () => {
+    if (at <= position || plan.includes(id)) return;
+    plan.splice(Math.min(at, plan.length), 0, id);
+    queueChanged();
+  });
 }
 
 function clearQueue() {
+  const old = userQueue.filter(byId);
   userQueue = [];
   queueChanged();
-  toast('Очередь очищена');
+  toastAction('Очередь очищена', 'Отменить', () => {
+    userQueue = [...old, ...userQueue.filter((x) => !old.includes(x))];
+    queueChanged();
+  });
 }
 
 // перетаскивание за «≡»: строки меняются местами под пальцем или мышью
@@ -267,6 +283,8 @@ function dragHandle(list, apply) {
   return handle;
 }
 
+let queueFilter = ''; // что набрано в поиске по очереди
+
 function queueParts() {
   const row = (id, onclick, controls = []) => {
     const t = byId(id);
@@ -280,25 +298,42 @@ function queueParts() {
     return node;
   };
   const remove = (run) => iconButton('close', 'Убрать из очереди', (e) => { e.stopPropagation(); run(); });
-  const mine = userQueue.filter(byId);
-  const rest = upNext();
-  const shown = rest.slice(0, QUEUE_SHOWN);
-  const reorderMine = (ids) => { userQueue = ids; queueChanged(); };
-  const reorderRest = (ids) => { plan = [...plan.slice(0, position + 1), ...ids, ...rest.slice(shown.length)]; queueChanged(); };
   const heading = (text, button) => el('div', { className: 'queue-head' }, el('h2', { textContent: text }), button);
+  if (!byId(current)) return [empty('Ничего не играет. Включи трек, и здесь появится очередь.')];
+
+  const lists = el('div', { className: 'queue-lists' });
+  // пока что-то набрано, показываем всё найденное и не даём перетаскивать: виден не весь список
+  const fill = () => {
+    const q = queueFilter.trim().toLowerCase();
+    const hit = (id) => !q || matches(id, q);
+    const mine = userQueue.filter(byId).filter(hit);
+    const rest = upNext();
+    const shown = q ? rest.filter(hit) : rest.slice(0, QUEUE_SHOWN);
+    const reorderMine = (ids) => { userQueue = ids; queueChanged(); };
+    const reorderRest = (ids) => { plan = [...plan.slice(0, position + 1), ...ids, ...rest.slice(shown.length)]; queueChanged(); };
+    const handle = (apply) => (q ? [] : [dragHandle(null, apply)]);
+    lists.replaceChildren(...[
+      mine.length > 0 && heading('В очереди', pill('Очистить очередь', clearQueue)),
+      mine.length > 0 && el('div', { className: 'tracks' }, ...mine.map((id) => row(id, () => play(takeQueued(id)),
+        [remove(() => removeQueued(id)), ...handle(reorderMine)]))),
+      heading(`Далее из: ${contextName()}`,
+        pill(`${ORDERS.find(([id]) => id === order)[1]} ▾`, (e) => { e.stopPropagation(); chooseOrder(e.currentTarget); })),
+      shown.length
+        ? el('div', { className: 'tracks' }, ...shown.map((id) => row(id, () => { position = plan.indexOf(id); play(id); },
+          [remove(() => removeUpNext(id)), ...handle(reorderRest)])))
+        : empty(q ? 'В очереди такого нет' : repeatMode === 'off' && !loops ? 'Больше ничего нет' : 'Дальше список начнётся сначала'),
+    ].filter(Boolean));
+  };
+  const search = (userQueue.length + upNext().length > 6 || queueFilter.trim()) && el('input', {
+    className: 'search small', type: 'search', placeholder: 'Поиск в очереди', value: queueFilter,
+    oninput: (e) => { queueFilter = e.target.value; fill(); },
+  });
+  fill();
   return [
-    byId(current) && heading('Сейчас играет'),
-    byId(current) && el('div', { className: 'tracks' }, row(current, toggle)),
-    mine.length > 0 && heading('В очереди', pill('Очистить очередь', clearQueue)),
-    mine.length > 0 && el('div', { className: 'tracks' }, ...mine.map((id) => row(id, () => play(takeQueued(id)),
-      [remove(() => removeQueued(id)), dragHandle(null, reorderMine)]))),
-    byId(current) && heading(`Далее из: ${contextName()}`,
-      pill(`${ORDERS.find(([id]) => id === order)[1]} ▾`, (e) => { e.stopPropagation(); chooseOrder(e.currentTarget); })),
-    byId(current) && (shown.length
-      ? el('div', { className: 'tracks' }, ...shown.map((id) => row(id, () => { position = plan.indexOf(id); play(id); },
-        [remove(() => removeUpNext(id)), dragHandle(null, reorderRest)])))
-      : empty(repeatMode === 'off' && !loops ? 'Больше ничего нет' : 'Дальше список начнётся сначала')),
-    !byId(current) && empty('Ничего не играет. Включи трек, и здесь появится очередь.'),
+    heading('Сейчас играет', pill('Показать в списке', revealCurrent)),
+    el('div', { className: 'tracks' }, row(current, toggle)),
+    search,
+    lists,
   ].filter(Boolean);
 }
 
@@ -317,10 +352,16 @@ function renderQueuePanel() {
   panel.hidden = !open;
   if (!open) return panel.replaceChildren();
   const scroll = panel.scrollTop;
+  const typing = panel.contains(document.activeElement) && document.activeElement.matches('input');
   panel.replaceChildren(
     el('div', { className: 'queue-head top-head' }, el('h1', { textContent: 'Очередь' }), iconButton('close', 'Закрыть', toggleQueue)),
     ...queueParts());
   panel.scrollTop = scroll;
+  if (typing) {
+    const input = panel.querySelector('input.search');
+    input?.focus();
+    input?.setSelectionRange(input.value.length, input.value.length);
+  }
 }
 
 function toggleQueue() {

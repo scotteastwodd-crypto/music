@@ -503,3 +503,17 @@ html:not([data-theme="classic"]) .queue-head.top-head { background: #14141cf2; }
   #handoff .meta > * { white-space: normal; }
   #handoff .primary { order: 1; flex: 1 0 100%; }
 }
+
+/* ---------- папки плейлистов ---------- */
+.folder-head { display: flex; align-items: center; gap: 4px; margin-top: 4px; color: var(--muted); }
+.folder-toggle { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 10px; border-radius: 10px; text-align: left; font-weight: 700; }
+.folder-toggle:hover { background: var(--hover); color: #fff; }
+.folder-toggle .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-toggle .arrow { width: 12px; }
+.folder-toggle .count { font-size: 12px; font-weight: 600; opacity: .8; }
+.folder-body { margin-left: 14px; padding-left: 6px; border-left: 2px solid var(--hover); }
+
+/* ---------- очередь и правка трека ---------- */
+#queue-panel .search.small, #main .search.small { margin: 8px 0; }
+.trim-box { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; }
+.share-people .person .pill { white-space: nowrap; }

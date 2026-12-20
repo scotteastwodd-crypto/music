@@ -42,16 +42,34 @@ function restoreSession() {
 const notLoaded = () => current && (!audio.getAttribute('src') || audio.src.startsWith('data:'));
 const continueSession = () => play(current, null, true, { at: resumeAt || 0 });
 
+// ---------- закладка в длинных треках (подкасты, сеты, аудиокниги) ----------
+const BOOKMARK_FROM = 15 * 60;
+const bookmarks = () => { try { return JSON.parse(localStorage.bookmarks || '{}'); } catch { return {}; } };
+function bookmarkOf(id) {
+  const t = byId(id);
+  const at = bookmarks()[id];
+  return t && t.duration >= BOOKMARK_FROM && at > 10 && at < t.duration - 30 ? at : 0;
+}
+function saveBookmark() {
+  const t = byId(current);
+  if (!t || t.duration < BOOKMARK_FROM || !audio.getAttribute('src') || audio.src.startsWith('data:')) return;
+  const all = bookmarks();
+  if (audio.currentTime > 10 && audio.currentTime < t.duration - 30) all[current] = Math.floor(audio.currentTime);
+  else delete all[current];
+  localStorage.bookmarks = JSON.stringify(all);
+}
+
 let savedAt = 0;
 audio.addEventListener('timeupdate', () => {
   if (Date.now() - savedAt < 4000) return;
   savedAt = Date.now();
   saveSession();
+  saveBookmark();
 });
-audio.addEventListener('pause', saveSession);
+audio.addEventListener('pause', () => { saveSession(); saveBookmark(); });
 audio.addEventListener('play', saveSession);
 document.addEventListener('visibilitychange', () => { if (document.hidden) saveSession(); });
-addEventListener('pagehide', saveSession);
+addEventListener('pagehide', () => { saveSession(); saveBookmark(); });
 
 // ---------- кнопка «назад» на телефоне ----------
 // Сначала закрываем открытое окно, плеер на весь экран или выбор треков, потом возвращаемся по экранам.

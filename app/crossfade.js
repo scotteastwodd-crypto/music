@@ -78,7 +78,7 @@ audio.addEventListener('timeupdate', () => {
   if (!seconds || fading || !graph || audio.paused || repeatMode === 'one' || sleepAfterTrack) return;
   const length = audio.duration;
   if (!Number.isFinite(length) || length < seconds * 2 + 5) return;
-  const left = length - audio.currentTime;
+  const left = length - (byId(current)?.trimEnd || 0) - audio.currentTime;
   if (left <= seconds + 6) prepareGhost();
   if (left > seconds || left < 0.5) return;
   if (sleepAt && Date.now() + left * 1000 >= sleepAt) return; // таймер сна выключит раньше

@@ -14,7 +14,30 @@ function editTrack(id, unnamed = false) {
   };
   const [titleRow, title] = field('Название', unnamed ? '' : t.title);
   const [artistRow, artist] = field('Исполнитель', t.artist === 'Неизвестный исполнитель' ? '' : t.artist);
+  // Что не нужно играть: тишина или болтовня в начале и конце
+  const [startRow, trimStart] = field('Пропустить в начале, сек', t.trimStart || '');
+  const [endRow, trimEnd] = field('Пропустить в конце, сек', t.trimEnd || '');
+  const seconds = (input) => Math.max(0, parseFloat(String(input.value).replace(',', '.')) || 0);
+  const findQuiet = el('button', {
+    className: 'option', textContent: 'Найти тишину в начале и конце',
+    onclick: async () => {
+      toast('Ищу тишину…');
+      const found = await findSilence(id).catch((e) => { console.error(e); return null; });
+      if (!found) return toast('Не получилось проверить этот трек');
+      trimStart.value = found.start || '';
+      trimEnd.value = found.end || '';
+      toast(found.start || found.end ? `Нашёл: в начале ${found.start} с, в конце ${found.end} с. Нажми «Сохранить»` : 'Тишины в начале и конце нет');
+    },
+  });
+  const trimBox = el('div', { className: 'trim-box' }, startRow, endRow, findQuiet);
   async function save() {
+    if (!unnamed) {
+      const a = seconds(trimStart);
+      const b = seconds(trimEnd);
+      if (a + b > (t.duration || Infinity) - 5) return toast('Слишком много обрезано: от трека почти ничего не останется');
+      if (a > 0) t.trimStart = Math.round(a * 10) / 10; else delete t.trimStart;
+      if (b > 0) t.trimEnd = Math.round(b * 10) / 10; else delete t.trimEnd;
+    }
     t.title = title.value.trim() || t.title;
     t.artist = artist.value.trim() || 'Неизвестный исполнитель';
     dialog.close();
@@ -31,7 +54,7 @@ function editTrack(id, unnamed = false) {
   }
   // «Исполнитель - Название» часто попадает в название целиком или поля перепутаны
   const swap = el('button', { className: 'option', textContent: '⇅ Поменять местами', onclick: () => { [title.value, artist.value] = [artist.value, title.value]; } });
-  dialog.append(el('p', { textContent: unnamed ? 'В файле нет названия. Как назвать трек?' : 'Изменить трек' }), titleRow, artistRow,
+  dialog.append(el('p', { textContent: unnamed ? 'В файле нет названия. Как назвать трек?' : 'Изменить трек' }), titleRow, artistRow, ...(unnamed ? [] : [trimBox]),
     el('div', { className: 'options' },
       el('button', { className: 'option primary', textContent: 'Сохранить', onclick: save }), swap,
       el('button', { className: 'option', textContent: 'Отмена', onclick: () => dialog.close() })));
@@ -442,3 +465,46 @@ $('#speed').onclick = (e) => {
     (s) => { playSpeed = s; localStorage.speed = s; applySpeed(); }, e.currentTarget);
 };
 applySpeed();
+
+// ---------- пропуск начала и конца трека ----------
+// Тишину ищем в самом файле: берём самые тихие места с краёв, где громкость почти нулевая.
+async function findSilence(id) {
+  const t = byId(id);
+  const file = await done(store('files').get(id));
+  if (!file) { toast('Сначала скачай трек на это устройство'); return null; }
+  if ((t?.duration || 0) > 30 * 60) { toast('Трек слишком длинный для поиска: укажи время вручную'); return null; }
+  const pcm = await new OfflineAudioContext(2, 1, 48000).decodeAudioData(await (await playableFile(file)).arrayBuffer());
+  const window = Math.floor(pcm.sampleRate * 0.05);
+  const count = Math.floor(pcm.length / window);
+  const loud = new Float32Array(count);
+  for (let c = 0; c < pcm.numberOfChannels; c++) {
+    const data = pcm.getChannelData(c);
+    for (let w = 0; w < count; w++) {
+      let peak = 0;
+      for (let i = w * window, end = i + window; i < end; i += 4) peak = Math.max(peak, Math.abs(data[i]));
+      loud[w] = Math.max(loud[w], peak);
+    }
+  }
+  const QUIET = 0.012; // примерно −38 дБ
+  const first = loud.findIndex((v) => v > QUIET);
+  if (first < 0) return { start: 0, end: 0 };
+  let last = count - 1;
+  while (last > 0 && loud[last] <= QUIET) last--;
+  const round = (x) => Math.round(x * 10) / 10;
+  const start = round(Math.max(0, first * 0.05 - 0.15));
+  const end = round(Math.max(0, pcm.duration - (last + 1) * 0.05 - 0.15));
+  return { start: start >= 0.4 ? start : 0, end: end >= 0.6 ? end : 0 };
+}
+
+// дошли до обрезанного конца — как будто трек закончился
+let trimmedSrc = '';
+audio.addEventListener('timeupdate', () => {
+  const t = byId(current);
+  if (!t?.trimEnd || fading) return;
+  const end = (audio.duration || t.duration || 0) - t.trimEnd;
+  if (!(end > 5)) return;
+  if (audio.currentTime < end - 1) trimmedSrc = '';
+  if (audio.currentTime < end || trimmedSrc === audio.src) return;
+  trimmedSrc = audio.src;
+  trackEnded();
+});

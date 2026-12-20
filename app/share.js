@@ -97,7 +97,7 @@ async function writeCard(p, files, api) {
   const card = {
     app: 'MyMusic', kind: 'share', version: 1, shareId: s.id, owner: s.role === 'owner', by: s.me || 'Участник',
     name: p.name, tracks: ownCard(p, files),
-    ...(s.role === 'owner' && { members: s.members || {}, hide: s.hide || [] }),
+    ...(s.role === 'owner' && { members: s.members || {}, hide: s.hide || [], readers: s.readers || [] }),
   };
   const text = JSON.stringify(card);
   const existing = s.manifest && files.find((f) => f.id === s.manifest);
@@ -153,6 +153,7 @@ async function syncOneShare(p, files, api) {
     p.name = owner.name || p.name;
     s.members = owner.members || {};
     s.hide = owner.hide || [];
+    s.readers = owner.readers || [];
   }
   if (s.role === 'owner' && s.manifest) {
     for (const c of await api.knocks(s.manifest).catch(() => [])) {
@@ -182,9 +183,13 @@ async function syncOneShare(p, files, api) {
   // чужие треки: добавляем новые, убираем исчезнувшие и скрытые владельцем
   const hide = new Set(s.hide || []);
   const theirs = new Map();
-  for (const card of cards) for (const t of card.tracks || []) if (!hide.has(t.id)) theirs.set(t.id, { ...t, by: card.by });
+  // «только слушает»: треки такого участника у остальных не показываются
+  const readers = new Set(s.readers || []);
+  for (const card of cards) if (!readers.has(card.manifest)) for (const t of card.tracks || []) if (!hide.has(t.id)) theirs.set(t.id, { ...t, by: card.by });
+  const fresh = {};
   for (const [id, t] of theirs) {
     if (!byId(id)) {
+      if (s.synced) fresh[t.by] = (fresh[t.by] || 0) + 1;
       const track = {
         id, title: t.title, artist: t.artist, duration: t.duration || 0, size: t.size || 0, compressed: !!t.compressed,
         liked: false, added: t.added || Date.now(), remote: { audio: t.audio, cover: t.cover || null, share: s.id, by: t.by },
@@ -200,6 +205,9 @@ async function syncOneShare(p, files, api) {
   p.tracks = p.tracks.filter((id) => !gone.includes(id) && !(hide.has(id) && byId(id)?.remote));
   for (const id of gone) await forgetRemote(id);
 
+  const news = Object.entries(fresh);
+  if (news.length) toast(`В «${p.name}» новые треки: ${news.map(([name, n]) => `${name} +${n}`).join(', ')}`);
+  s.synced = true;
   const changed = JSON.stringify([p.name, p.tracks, s]) !== before;
   if (changed) await savePlaylist(p);
   return changed;
@@ -339,9 +347,22 @@ async function removeMember(p, manifestId) {
   if (!await ask(`Убрать ${name} из «${p.name}»? Его треки уберутся из плейлиста.`, '', false)) return;
   const { [manifestId]: removed, ...rest } = p.share.members || {};
   p.share.members = rest;
+  p.share.readers = (p.share.readers || []).filter((x) => x !== manifestId);
   await savePlaylist(p);
   await withDrive(async () => { await syncOneShare(p, await shareApi.list(), shareApi); });
   render();
+}
+
+// Владелец: разрешить участнику добавлять треки или оставить только слушать.
+async function toggleReader(p, manifestId) {
+  const readers = new Set(p.share.readers || []);
+  if (readers.has(manifestId)) readers.delete(manifestId); else readers.add(manifestId);
+  p.share.readers = [...readers];
+  await savePlaylist(p);
+  await withDrive(async () => { await syncOneShare(p, await shareApi.list(), shareApi); });
+  render();
+  const name = p.share.people?.[manifestId] || p.share.members?.[manifestId] || 'Участник';
+  toast(readers.has(manifestId) ? `${name} теперь только слушает: его треки скрыты` : `${name} снова может добавлять треки`);
 }
 
 // Убрать трек из общего плейлиста: свой — просто убираем, чужой может убрать только владелец.
@@ -369,9 +390,11 @@ function shareDialog2(p) {
     el('div', { className: 'sub', textContent: s.role === 'owner'
       ? 'Ты владелец. Участники слушают и добавляют треки; каждый трек хранится на Диске того, кто его добавил, у остальных он скачивается на устройство.'
       : 'Ты участник. Можешь слушать и добавлять свои треки. Чужие треки скачиваются на это устройство, на твой Диск они не копируются.' }),
+    isReader(p) ? el('div', { className: 'sub', textContent: 'Владелец разрешил тебе только слушать: добавлять свои треки в этот плейлист нельзя.' }) : '',
     el('div', { className: 'share-people' },
       el('div', { className: 'person' }, el('span', { textContent: `${s.me || 'Ты'} (ты${s.role === 'owner' ? ', владелец' : ''})` })),
       ...people.map(([id, name]) => el('div', { className: 'person' }, el('span', { textContent: name || 'Участник' }),
+        s.role === 'owner' && el('button', { className: 'pill', textContent: (s.readers || []).includes(id) ? 'Только слушает' : 'Может добавлять', onclick: async () => { close(); await toggleReader(p, id); } }),
         s.role === 'owner' && el('button', { className: 'pill', textContent: 'Убрать', onclick: async () => { close(); await removeMember(p, id); } })))),
     el('div', { className: 'options' },
       s.role === 'owner' && option('Пригласить по почте', () => inviteByEmail(p), 'primary'),

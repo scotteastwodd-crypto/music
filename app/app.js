@@ -264,7 +264,7 @@ function askDestination(ids, openId) {
   });
   const addTo = (id) => async () => {
     const playlist = playlists.find((p) => p.id === id); // список мог обновиться, пока выбирали
-    if (!playlist) return;
+    if (!playlist || !canAdd(playlist)) return;
     const fresh = ids.filter((x) => !playlist.tracks.includes(x));
     playlist.tracks.push(...fresh);
     await savePlaylist(playlist);
@@ -275,10 +275,10 @@ function askDestination(ids, openId) {
   dialog.append(
     el('p', { textContent: ids.length === 1 ? `Куда положить «${byId(ids[0]).title}»?` : `Куда положить треки (${ids.length})?` }),
     el('div', { className: 'options' }, ...[
-      open && option(`В «${open.name}»`, addTo(open.id), 'accent'),
+      open && !isReader(open) && option(`В «${open.name}»`, addTo(open.id), 'accent'),
       option('Только в общий список', null, open ? '' : 'accent'),
       option('＋ Новый плейлист', () => createPlaylist(...ids)),
-      ...playlists.filter((p) => p.id !== openId).map((p) => option(`В «${p.name}»`, addTo(p.id))),
+      ...playlists.filter((p) => p.id !== openId && !isReader(p)).map((p) => option(`В «${p.name}»`, addTo(p.id))),
     ].filter(Boolean)));
   dialog.onclose = () => setTimeout(() => dialog.remove(), 300);
   document.body.append(dialog);
@@ -301,10 +301,15 @@ async function play(id, list, back = false, { at = 0 } = {}) {
   current = id;
   resumeAt = null;
   audio.src = URL.createObjectURL(await sourceFor(id, file));
+  // длинный трек продолжаем с места, где остановились; тишину в начале пропускаем
+  let resumed = 0;
+  if (!at && !back) resumed = at = bookmarkOf(id);
+  if (!at && track.trimStart) at = track.trimStart;
   if (at) audio.currentTime = at;
   applyVolume();
   measureTrack(id, file);
   audio.play().catch(() => toast('Не получилось воспроизвести файл'));
+  if (resumed) toastAction(`Продолжаю с ${fmt(resumed)}`, 'С начала', () => { audio.currentTime = track.trimStart || 0; });
   continuePlaying(); // последний в списке — сразу готовим продолжение
   saveSession();
   if ('mediaSession' in navigator) {
@@ -348,6 +353,8 @@ function visibleIds() {
   if (view.name === 'liked') return likedIds();
   if (view.name === 'top') return topTracks().map((t) => t.id);
   if (view.name === 'recent') return recentTracks().map((t) => t.id);
+  if (view.name === 'fresh') return freshTracks().map((t) => t.id);
+  if (view.name === 'forgotten') return forgottenTracks().map((t) => t.id);
   if (view.name === 'playlist') {
     return (playlists.find((p) => p.id === view.id)?.tracks || []).filter(byId);
   }
@@ -450,6 +457,7 @@ function trackRow(id, i, ids, { context = ids, dates = false, plays = false } = 
           onDevice.has(id) && el('span', { className: 'saved', textContent: '⬇ ', title: 'Скачан на это устройство' }),
           t.artist,
           dates && t.added && el('span', { className: 'when', textContent: ` · ${addedAt(t)}` }),
+          whoAdded(id) && el('span', { className: 'when', textContent: ` · от ${whoAdded(id)}` }),
           plays && t.plays && el('span', { className: 'when', textContent: ` · ${t.plays} ${t.plays % 10 === 1 && t.plays % 100 !== 11 ? 'раз' : [2, 3, 4].includes(t.plays % 10) && ![12, 13, 14].includes(t.plays % 100) ? 'раза' : 'раз'}` }))),
       !selecting && like,
       !selecting && el('span', { className: 'len', textContent: fmt(t.duration) }),
@@ -494,6 +502,94 @@ function select(target = null) {
 
 const stopSelecting = () => { selecting = null; render(); };
 
+// ---------- общие плейлисты: кто добавил и кому можно добавлять ----------
+function whoAdded(id) {
+  const p = view.name === 'playlist' ? playlists.find((x) => x.id === view.id) : null;
+  if (!p?.share) return '';
+  const t = byId(id);
+  return t?.remote ? t.remote.by || 'друга' : 'тебя';
+}
+
+// владелец разрешил этому участнику только слушать
+const isReader = (p) => p?.share?.role === 'member' && (p.share.readers || []).includes(p.share.manifest);
+
+function canAdd(p) {
+  if (!isReader(p)) return true;
+  toast(`В «${p.name}» владелец разрешил только слушать`);
+  return false;
+}
+
+// ---------- папки плейлистов ----------
+const foldersClosed = () => { try { return JSON.parse(localStorage.foldersClosed || '[]'); } catch { return []; } };
+const folderNames = () => [...new Set(playlists.map((p) => p.folder).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ru'));
+
+function toggleFolder(name) {
+  const closed = new Set(foldersClosed());
+  if (closed.has(name)) closed.delete(name); else closed.add(name);
+  localStorage.foldersClosed = JSON.stringify([...closed]);
+  render();
+}
+
+async function setFolder(p, name) {
+  p.folder = name || undefined;
+  await savePlaylist(p);
+  render();
+  toast(name ? `«${p.name}» — в папке «${name}»` : `«${p.name}» вынесен из папки`);
+}
+
+function folderMenu(p, anchor) {
+  openMenu([
+    ...folderNames().map((name) => [`${p.folder === name ? '✓' : '\u2003'}  ${name}`, () => setFolder(p, name)]),
+    ['＋  Новая папка…', async () => {
+      const name = ((await ask('Название папки', '')) || '').trim();
+      if (name) setFolder(p, name);
+    }],
+    p.folder && ['Вынести из папки', () => setFolder(p, '')],
+  ], anchor);
+}
+
+function folderOptions(name, anchor) {
+  const inside = () => playlists.filter((p) => p.folder === name);
+  openMenu([
+    ['Переименовать папку', async () => {
+      const next = ((await ask('Название папки', name)) || '').trim();
+      if (!next || next === name) return;
+      for (const p of inside()) { p.folder = next; await savePlaylist(p); }
+      if (foldersClosed().includes(name)) localStorage.foldersClosed = JSON.stringify(foldersClosed().map((x) => (x === name ? next : x)));
+      render();
+    }],
+    ['Убрать папку (плейлисты останутся)', async () => {
+      for (const p of inside()) { p.folder = undefined; await savePlaylist(p); }
+      render();
+    }],
+  ], anchor);
+}
+
+function folderHead(name, count, open) {
+  return el('div', { className: 'folder-head' },
+    el('button', { className: 'folder-toggle', onclick: () => toggleFolder(name) },
+      el('span', { className: 'arrow', textContent: open ? '▾' : '▸' }),
+      el('span', { className: 'name', textContent: `📁 ${name}` }),
+      el('span', { className: 'count', textContent: count })),
+    iconButton('more', 'Папка', (e) => { e.stopPropagation(); folderOptions(name, e.currentTarget); }));
+}
+
+// Плейлисты по порядку; плейлисты одной папки собираются под одним заголовком — там, где стоит первый из них.
+function withFolders(makeItem) {
+  const out = [];
+  const seen = new Set();
+  for (const p of playlists) {
+    if (!p.folder) { out.push(makeItem(p)); continue; }
+    if (seen.has(p.folder)) continue;
+    seen.add(p.folder);
+    const inside = playlists.filter((x) => x.folder === p.folder);
+    const open = !foldersClosed().includes(p.folder);
+    out.push(folderHead(p.folder, inside.length, open));
+    if (open) out.push(el('div', { className: 'folder-body' }, ...inside.map(makeItem)));
+  }
+  return out;
+}
+
 // Что сказать после добавления: треки, которые уже есть в плейлисте, второй раз не кладём
 function addedMessage(playlist, fresh, total) {
   if (!fresh) return total > 1 ? `Все эти треки уже в «${playlist.name}»` : `Этот трек уже в «${playlist.name}»`;
@@ -501,6 +597,7 @@ function addedMessage(playlist, fresh, total) {
 }
 
 async function addChosen(playlist) {
+  if (!canAdd(playlist)) return;
   const added = [...selecting.ids].filter((id) => !playlist.tracks.includes(id));
   const total = selecting.ids.size;
   playlist.tracks.push(...added);
@@ -581,12 +678,18 @@ async function removePhoto(p) {
 // Меняется сам плейлист (и синхронизируется). Прежний порядок помним на этом устройстве, чтобы вернуть.
 const orderKey = (p) => `before:${p.id}`;
 
-async function reorderPlaylist(p, tracksInOrder, message) {
+async function reorderPlaylist(p, tracksInOrder, message, undo = true) {
+  const old = [...p.tracks];
   p.tracks = tracksInOrder;
   await savePlaylist(p);
   followOrder(p.tracks);
   render();
-  toast(message);
+  if (!undo) return toast(message);
+  toastAction(message, 'Отменить', () => {
+    if (localStorage[orderKey(p)] === JSON.stringify(old)) delete localStorage[orderKey(p)];
+    // то, что успели добавить за это время, остаётся в конце
+    return reorderPlaylist(p, [...old.filter((id) => p.tracks.includes(id)), ...p.tracks.filter((id) => !old.includes(id))], 'Порядок вернул', false);
+  });
 }
 
 function sortPlaylist(p, anchor) {
@@ -613,7 +716,7 @@ function sortPlaylist(p, anchor) {
   const restore = () => {
     const before = JSON.parse(localStorage[orderKey(p)]).filter((id) => p.tracks.includes(id));
     delete localStorage[orderKey(p)];
-    return reorderPlaylist(p, [...before, ...p.tracks.filter((id) => !before.includes(id))], 'Вернул прежний порядок');
+    return reorderPlaylist(p, [...before, ...p.tracks.filter((id) => !before.includes(id))], 'Вернул прежний порядок', false);
   };
   openMenu([
     ['Перемешать', () => change(shuffled(p.tracks), 'Плейлист перемешан')],
@@ -652,6 +755,8 @@ function homeScreen(ids) {
       tile('Любимые треки', coverEl(null, '♥', 'small liked'), () => go({ name: 'liked' })),
       tracks.some((t) => t.plays) && tile('Часто слушаю', coverEl(null, '★', 'small top'), () => go({ name: 'top' })),
       tracks.some((t) => t.lastPlayed) && tile('Недавно играли', coverEl(null, '↺', 'small recent'), () => go({ name: 'recent' })),
+      freshTracks().length > 0 && tile('Недавно добавленные', coverEl(null, '✦', 'small recent'), () => go({ name: 'fresh' })),
+      forgottenTracks().length > 0 && tile('Давно не слушал', coverEl(null, '⌛', 'small top'), () => go({ name: 'forgotten' })),
       ...playlists.map((p) => Object.assign(tile(p.name, playlistCover(p), () => go({ name: 'playlist', id: p.id })), { oncontextmenu: (e) => playlistMenu(p, e) }))),
     el('h2', { textContent: 'Все треки' }),
     el('div', { className: 'bar' }, addButton('accent'), syncButton(), tracks.length > 0 && pill('Выбрать', () => select(), 'check'),
@@ -679,11 +784,19 @@ async function togglePin(p) {
 // ids — плейлисты в новом порядке (только закреплённые или только обычные); остальные остаются на местах.
 async function placePlaylists(ids) {
   const queue = ids.map((id) => playlists.find((p) => p.id === id)).filter(Boolean);
+  const before = [...playlists];
   playlists = playlists.map((p) => (ids.includes(p.id) ? queue.shift() : p));
   const moved = playlists.filter((p, place) => p.position !== place);
   playlists.forEach((p, place) => { p.position = place; });
   render();
   for (const p of moved) await savePlaylist(p);
+  toastAction('Порядок плейлистов изменён', 'Отменить', async () => {
+    playlists = before.filter((p) => playlists.includes(p));
+    const again = playlists.filter((p, place) => p.position !== place);
+    playlists.forEach((p, place) => { p.position = place; });
+    render();
+    for (const p of again) await savePlaylist(p);
+  });
 }
 
 // Правая кнопка мыши (на ПК): то же, что кнопки плейлиста.
@@ -709,6 +822,7 @@ function playlistMore(p, ids, anchor, first = []) {
     p?.image && ['Убрать фото', () => removePhoto(p)],
     p && [p.pinned ? 'Открепить' : 'Закрепить наверху', () => togglePin(p)],
     // подменю открываем после этого нажатия, иначе оно тут же закроется
+    p && ['Папка…', () => setTimeout(() => folderMenu(p, anchor))],
     ids.length > 1 && ['Сортировать…', () => setTimeout(() => (p ? sortPlaylist(p, anchor) : sortLiked(anchor)))],
     ids.length > 0 && ['Добавить в очередь', () => queueMany(ids)],
     '-',
@@ -733,7 +847,7 @@ function shufflePlay(ids) {
 function movablePlaylist(node, p) {
   node.dataset.playlist = p.id;
   node.oncontextmenu = (e) => playlistMenu(p, e);
-  return draggable(node, p.id, p.pinned ? 'pinned' : 'usual', placePlaylists);
+  return draggable(node, p.id, (p.pinned ? 'pinned' : 'usual') + (p.folder ? `:${p.folder}` : ''), placePlaylists);
 }
 
 // треки внутри плейлиста
@@ -752,11 +866,13 @@ async function placeTracks(playlistId, ids) {
   const p = playlists.find((x) => x.id === playlistId);
   if (!p) return;
   const queue = [...ids];
+  const old = [...p.tracks];
   // ещё не пришедшие с Диска треки остаются на своих местах
   p.tracks = p.tracks.map((id) => (ids.includes(id) ? queue.shift() : id));
   followOrder(p.tracks);
   render();
   await savePlaylist(p);
+  toastAction('Порядок треков изменён', 'Отменить', () => reorderPlaylist(p, [...old.filter((id) => p.tracks.includes(id)), ...p.tracks.filter((id) => !old.includes(id))], 'Порядок вернул', false));
 }
 
 // Зажал и перетащил выше или ниже: пальцем или мышью.
@@ -868,7 +984,9 @@ function libraryScreen() {
     item('Любимые треки', `Плейлист · ${liked().length}`, coverEl(null, '♥', 'liked'), () => go({ name: 'liked' })),
     item('Часто слушаю', `Топ · ${topTracks().length}`, coverEl(null, '★', 'top'), () => go({ name: 'top' })),
     item('Недавно играли', `История · ${recentTracks().length}`, coverEl(null, '↺', 'recent'), () => go({ name: 'recent' })),
-    ...playlists.map((p) => movablePlaylist(item(p.name, `${p.pinned ? '📌 ' : ''}Плейлист · ${p.tracks.length}`, playlistCover(p, ''), () => go({ name: 'playlist', id: p.id })), p)),
+    freshTracks().length > 0 && item('Недавно добавленные', `Новое · ${freshTracks().length}`, coverEl(null, '✦', 'recent'), () => go({ name: 'fresh' })),
+    forgottenTracks().length > 0 && item('Давно не слушал', `Забытое · ${forgottenTracks().length}`, coverEl(null, '⌛', 'top'), () => go({ name: 'forgotten' })),
+    ...withFolders((p) => movablePlaylist(item(p.name, `${p.pinned ? '📌 ' : ''}Плейлист · ${p.tracks.length}`, playlistCover(p, ''), () => go({ name: 'playlist', id: p.id })), p)),
     playlists.length > 1 && el('div', { className: 'sub hint', textContent: 'Зажми плейлист и перетащи выше или ниже. Закрепить можно внутри плейлиста.' }),
   ];
 }
@@ -986,7 +1104,7 @@ function playlistScreen(ids) {
     el('div', { className: 'bar playlist-bar' },
       el('button', { className: 'big-play', title: 'Играть', onclick: () => startList(ids) }, icon('play')),
       ids.length > 1 && iconButton('shuffle', 'Перемешать и играть', () => shufflePlay(ids), 'round'),
-      !isLiked && iconButton('plus', 'Добавить треки', (e) => {
+      !isLiked && !isReader(playlist) && iconButton('plus', 'Добавить треки', (e) => {
         e.stopPropagation();
         openMenu([['Добавить с устройства', () => $('#file-input').click()], ['Выбрать из уже загруженных', () => select(playlist.id)]], e.currentTarget);
       }, 'round'),
@@ -1035,7 +1153,7 @@ function render() {
     parts = [el('header', { className: 'top' }, el('h1', { textContent: 'Отметь треки' })),
       ids.length ? trackList(ids) : empty('Все загруженные треки уже в этом плейлисте'), selectionBar()];
   } else {
-    const screens = { queue: queueScreen, home: homeScreen, library: libraryScreen, settings: settingsScreen, search: searchScreen, top: statsScreen, recent: statsScreen };
+    const screens = { queue: queueScreen, home: homeScreen, library: libraryScreen, settings: settingsScreen, search: searchScreen, top: statsScreen, recent: statsScreen, fresh: statsScreen, forgotten: statsScreen };
     parts = (screens[view.name] || playlistScreen)(ids);
   }
   const typing = document.activeElement?.matches?.('#main input.search') ? document.activeElement : null;
@@ -1059,7 +1177,7 @@ function renderSidebar() {
       el('div', { className: 'sub', textContent: sub })));
   $('#playlist-list').replaceChildren(
     item('Любимые треки', `Треков: ${liked().length}`, coverEl(null, '♥', 'small liked'), view.name === 'liked', () => go({ name: 'liked' })),
-    ...playlists.map((p) => movablePlaylist(item(p.name, `${p.pinned ? '📌 ' : ''}Плейлист · ${p.tracks.length}`, playlistCover(p),
+    ...withFolders((p) => movablePlaylist(item(p.name, `${p.pinned ? '📌 ' : ''}Плейлист · ${p.tracks.length}`, playlistCover(p),
       view.id === p.id, () => go({ name: 'playlist', id: p.id })), p)));
   document.querySelectorAll('[data-nav]').forEach((b) => b.classList.toggle('active', b.dataset.nav === view.name));
 }
@@ -1232,6 +1350,7 @@ function playlistPicker(ids, close) {
           render();
           return toast(`Убрано из «${p.name}»`);
         }
+        if (!canAdd(p)) return;
         const fresh = ids.filter((x) => !p.tracks.includes(x));
         p.tracks.push(...fresh);
         await savePlaylist(p);
