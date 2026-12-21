@@ -286,7 +286,7 @@ function dragHandle(list, apply) {
 let queueFilter = ''; // что набрано в поиске по очереди
 
 function queueParts() {
-  const row = (id, onclick, controls = []) => {
+  const row = (id, onclick, controls = [], extras = []) => {
     const t = byId(id);
     const node = el('div', { className: 'row queued' + (id === current ? ' playing' : ''), onclick },
       coverEl(coverUrl(t)),
@@ -295,6 +295,12 @@ function queueParts() {
         el('div', { className: 'sub', textContent: t.artist })),
       ...controls);
     node.dataset.id = id;
+    // правая кнопка — то же меню, что у обычного трека, плюс «убрать» из этого списка
+    node.oncontextmenu = (e) => {
+      if (touchPhone()) return;
+      e.preventDefault();
+      trackMenu(id, atMouse(e), extras);
+    };
     return node;
   };
   const remove = (run) => iconButton('close', 'Убрать из очереди', (e) => { e.stopPropagation(); run(); });
@@ -315,12 +321,12 @@ function queueParts() {
     lists.replaceChildren(...[
       mine.length > 0 && heading('В очереди', pill('Очистить очередь', clearQueue)),
       mine.length > 0 && el('div', { className: 'tracks' }, ...mine.map((id) => row(id, () => play(takeQueued(id)),
-        [remove(() => removeQueued(id)), ...handle(reorderMine)]))),
+        [remove(() => removeQueued(id)), ...handle(reorderMine)], [['Убрать из очереди', () => removeQueued(id)]]))),
       heading(`Далее из: ${contextName()}`,
         pill(`${ORDERS.find(([id]) => id === order)[1]} ▾`, (e) => { e.stopPropagation(); chooseOrder(e.currentTarget); })),
       shown.length
         ? el('div', { className: 'tracks' }, ...shown.map((id) => row(id, () => { position = plan.indexOf(id); play(id); },
-          [remove(() => removeUpNext(id)), ...handle(reorderRest)])))
+          [remove(() => removeUpNext(id)), ...handle(reorderRest)], [['Убрать из «Далее»', () => removeUpNext(id)]])))
         : empty(q ? 'В очереди такого нет' : repeatMode === 'off' && !loops ? 'Больше ничего нет' : 'Дальше список начнётся сначала'),
     ].filter(Boolean));
   };

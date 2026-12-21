@@ -1437,7 +1437,7 @@ function playlistSheet(ids, after) {
   dialog.showModal();
 }
 
-function trackMenu(id, anchor) {
+function trackMenu(id, anchor, extras = []) {
   const menu = $('#menu');
   const t = byId(id);
   const option = (text, run, extra = '') => el('button', { textContent: text, className: extra, onclick: () => { menu.hidden = true; run(); } });
@@ -1446,6 +1446,7 @@ function trackMenu(id, anchor) {
     // шапка: что за трек
     el('div', { className: 'menu-head' }, coverEl(coverUrl(t)),
       el('div', { className: 'meta' }, el('div', { className: 'title', textContent: t.title }), el('div', { className: 'sub', textContent: t.artist }))),
+    ...extras.map(([text, run, extra]) => option(text, run, extra)), // как в Spotify: «убрать из очереди» сверху
     playlistPickerOption([id]),
     open?.tracks.includes(id) && option('Убрать из этого плейлиста', async () => {
       if (open.share) return removeFromShared(open, id);
