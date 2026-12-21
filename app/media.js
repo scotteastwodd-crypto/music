@@ -61,6 +61,20 @@ function overlayTheme() {
   };
 }
 
+// Миниплееру хватает маленькой картинки. Обложки синглов бывают по несколько мегабайт — такие до него не доходили.
+async function smallCover(blob) {
+  try {
+    const picture = await createImageBitmap(blob);
+    const side = Math.min(picture.width, picture.height);
+    const canvas = Object.assign(document.createElement('canvas'), { width: 192, height: 192 });
+    canvas.getContext('2d').drawImage(picture, (picture.width - side) / 2, (picture.height - side) / 2, side, side, 0, 0, 192, 192);
+    picture.close();
+    return canvas.toDataURL('image/jpeg', 0.85);
+  } catch {
+    return null;
+  }
+}
+
 function updateTaskbar() {
   const track = byId(current);
   if (!track) return;
@@ -75,7 +89,7 @@ function updateTaskbar() {
   if (mediaArtFor === track.id) return send();
   mediaArtFor = track.id;
   send('');
-  if (track.cover) toBase64(track.cover).then((data) => { if (current === track.id && data) send(`data:${track.cover.type || 'image/jpeg'};base64,${data}`); });
+  if (track.cover) smallCover(track.cover).then((data) => { if (current === track.id && data) send(data); });
 }
 
 function stopMedia() {
