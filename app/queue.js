@@ -116,6 +116,7 @@ function takeQueued(id) {
 
 // Следующий трек или null, если играть больше нечего. auto — трек закончился сам.
 function nextTrack(auto) {
+  if (!auto && typeof noteSkip === 'function') noteSkip();
   userQueue = userQueue.filter(byId);
   if (userQueue.length) return takeQueued(userQueue[0]);
   while (position + 1 < plan.length) {

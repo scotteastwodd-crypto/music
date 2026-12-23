@@ -17,7 +17,7 @@ function startScene(name, holder) {
   const scene = make();
   let width = 0, height = 0, scale = 1;
   const resize = () => {
-    scale = Math.min(devicePixelRatio || 1, 1.5);
+    scale = 1; // фон мягкий, лишние пиксели не видны, а нагрузка на видеокарту растёт
     width = innerWidth;
     height = innerHeight;
     canvas.width = Math.round(width * scale);
@@ -30,7 +30,9 @@ function startScene(name, holder) {
   let frame, last = performance.now();
   const loop = (now) => {
     frame = requestAnimationFrame(loop);
-    if (phone.matches && now - last < 30) return; // на телефоне ~30 кадров: бережём батарею
+    if (document.hidden) { last = now; return; } // свёрнуто или в трее — вообще не рисуем
+    if (now - last < 32) return; // ~30 кадров везде: фон плавный, а интерфейс не дёргается из-за нагрузки
+    if (!document.hasFocus() && now - last < 250) return; // окно не в фокусе — почти не рисуем
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
     draw.setTransform(scale, 0, 0, scale, 0, 0);

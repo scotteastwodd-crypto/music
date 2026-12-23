@@ -194,13 +194,14 @@ function qualityControls() {
 // «3423254325123412.mp3», «-60891_45.m4a» — так называют файлы мессенджеры
 const isCodeName = (name) => /^(?:file[_ ]?)?[-\d_ .()]{6,}$/i.test(name.replace(/\.[^.]+$/, ''));
 
-async function addFiles(fileList) {
-  const lists = [...fileList].filter(isPlaylistFile); // присланные плейлисты
+// quiet — тихий режим для загрузчика: без вопросов и сообщений, возвращает id добавленных (и уже бывших) треков
+async function addFiles(fileList, { quiet = false } = {}) {
+  const lists = quiet ? [] : [...fileList].filter(isPlaylistFile); // присланные плейлисты
   for (const file of lists) await importPlaylist(file);
   if (lists.length && lists.length === fileList.length) return;
   const files = [...fileList].filter((f) => f.type.startsWith('audio/') || isVideo(f) || /\.(mp3|flac|wav|ogg|opus|m4a|aac)$/i.test(f.name));
-  if (!files.length) return toast('Среди файлов нет музыки');
-  const target = view.name === 'playlist' ? playlists.find((p) => p.id === view.id) : null;
+  if (!files.length) return quiet ? [] : toast('Среди файлов нет музыки');
+  const target = !quiet && view.name === 'playlist' ? playlists.find((p) => p.id === view.id) : null;
   let added = 0, skipped = 0, failed = 0;
   const chosen = []; // всё, что человек сейчас выбрал: потом спросим, куда положить
   const unnamed = []; // без названия: имя файла из одних цифр и тегов нет
@@ -217,7 +218,7 @@ async function addFiles(fileList) {
         const base = cleanName(file.name.replace(/\.[^.]+$/, ''));
         const name = noTrackNumber(base) || base;
         const video = isVideo(file);
-        if (video || worthCompressing(file, duration, tags.cover?.size)) toast(`${video ? 'Достаю звук из видео' : 'Сжимаю'}: ${file.name}`);
+        if (!quiet && (video || worthCompressing(file, duration, tags.cover?.size))) toast(`${video ? 'Достаю звук из видео' : 'Сжимаю'}: ${file.name}`);
         const stored = video ? await videoToAudio(file) : await shrink(file, duration, tags.cover?.size);
         if (!stored) { failed++; continue; }
         const own = realArtist(tags.artist) || realArtist(file.meta?.artist);
@@ -230,7 +231,7 @@ async function addFiles(fileList) {
           id: crypto.randomUUID(),
           title: named.title,
           artist: named.artist,
-          cover: tags.cover || null,
+          cover: tags.cover || file.meta?.cover || null,
           duration, fileName: file.name, size: file.size, liked: false, ...(video && { video: true }), added: Date.now() + added,
           ...(stored.level && { level: stored.level }),
         };
@@ -248,6 +249,7 @@ async function addFiles(fileList) {
     }
   }
   navigator.storage?.persist?.(); // просим браузер не удалять файлы при нехватке места
+  if (quiet) return [...new Set(chosen)]; // перерисует и спросит про плейлист вызвавший
   render();
   if (added && view.name === 'home') scrollToNewest(); // новые треки внизу списка
   toast(`Добавлено: ${added}` + (skipped ? `, уже были: ${skipped}` : '') + (failed ? `, не открылись: ${failed}` : ''));
@@ -750,6 +752,8 @@ function homeScreen(ids) {
     el('header', { className: 'top' }, avatar(), el('h1', { textContent: greeting() })),
     iosInstallHint(),
     update,
+    typeof friBanner === 'function' && friBanner(),
+    typeof dlHomeLinks === 'function' && dlHomeLinks(),
     window.desktop && !account && el('button', { className: 'google-login', textContent: 'Войти через Google', onclick: (e) => { e.stopPropagation(); openAccount(e.currentTarget); } }),
     continueCard(),
     el('div', { className: 'cards' },
@@ -1196,7 +1200,7 @@ function render() {
     parts = [el('header', { className: 'top' }, el('h1', { textContent: 'Отметь треки' })),
       ids.length ? trackList(ids) : empty('Все загруженные треки уже в этом плейлисте'), selectionBar()];
   } else {
-    const screens = { queue: queueScreen, home: homeScreen, library: libraryScreen, settings: settingsScreen, search: searchScreen, top: statsScreen, recent: statsScreen, fresh: statsScreen, forgotten: statsScreen };
+    const screens = { queue: queueScreen, home: homeScreen, library: libraryScreen, settings: settingsScreen, downloader: downloaderScreen, similar: similarScreen, search: searchScreen, top: statsScreen, recent: statsScreen, fresh: statsScreen, forgotten: statsScreen };
     parts = (screens[view.name] || playlistScreen)(ids);
   }
   const typing = document.activeElement?.matches?.('#main input.search') ? document.activeElement : null;

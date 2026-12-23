@@ -35,6 +35,28 @@ function measure(buffer) {
   return { db: blocks ? 10 * Math.log10(sum / blocks) : TARGET_DB, peak: peak || 1 };
 }
 
+// То же самое, но кусками по ~8 мс с паузами — чтобы интерфейс не подвисал.
+async function measureAsync(buffer) {
+  const size = Math.round(buffer.sampleRate * 0.4);
+  const channels = [...Array(buffer.numberOfChannels)].map((_, i) => buffer.getChannelData(i));
+  let sum = 0, blocks = 0, peak = 0, started = performance.now();
+  for (let at = 0; at < buffer.length; at += size) {
+    const end = Math.min(at + size, buffer.length);
+    let power = 0;
+    for (const data of channels) {
+      for (let i = at; i < end; i++) {
+        const v = data[i];
+        power += v * v;
+        if (Math.abs(v) > peak) peak = Math.abs(v);
+      }
+    }
+    power /= (end - at) * channels.length;
+    if (power > 1e-5) { sum += power; blocks++; }
+    if (performance.now() - started > 8) { await idle(); started = performance.now(); }
+  }
+  return { db: blocks ? 10 * Math.log10(sum / blocks) : TARGET_DB, peak: peak || 1 };
+}
+
 // Во сколько раз изменить громкость трека, чтобы он звучал как остальные.
 function levelGain({ db, peak }) {
   const wanted = 10 ** ((TARGET_DB - db) / 20);
@@ -121,6 +143,7 @@ function buildGraph() {
 }
 
 // Уровень громкости трека: считаем один раз и запоминаем (он синхронизируется на другие устройства).
+const idle = () => new Promise((r) => setTimeout(r, 0));
 async function measureTrack(id, file) {
   const track = byId(id);
   if (!track || track.level || !normalizing() || IOS) return;
@@ -128,7 +151,8 @@ async function measureTrack(id, file) {
     file = file || await done(store('files').get(id));
     if (!file) return;
     const pcm = await new OfflineAudioContext(2, 1, 22050).decodeAudioData(await file.arrayBuffer());
-    track.level = measure(pcm);
+    await idle();
+    track.level = await measureAsync(pcm);
     if (byId(id) !== track) return; // пока считали, трек удалили
     await done(store('tracks', 'readwrite').put(track)); // без отметки «изменён»: это не правка пользователя
     if (current === id) applyVolume();
