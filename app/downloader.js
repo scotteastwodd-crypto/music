@@ -22,6 +22,7 @@ const SIMX = window.desktop?.similar || (DL_PHONE ? {
   radioById: (seed, count) => nativeDl('radioById', { seed, count }),
   releaseLink: () => nativeDl('releaseLink'),
   find: (artist, title, web) => nativeDl('find', { artist, title, web: !!web }),
+  dates: (ids) => nativeDl('dates', { ids }),
 } : null);
 
 const DL = {

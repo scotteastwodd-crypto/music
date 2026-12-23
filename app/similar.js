@@ -415,7 +415,7 @@ function similarScreen() {
 // Каждую пятницу Spotify обновляет свой открытый плейлист «New Music Friday» (все главные новинки недели).
 // Ключ не нужен: загрузчик читает его как обычный плейлист (до ~100 треков). Всё скачанное идёт в отдельный плейлист «Новинки <дата>».
 // world — официальный плейлист Spotify; ru — чужой плейлист с русскими новинками (официального свежего русского нет), может перестать обновляться
-const FRI = { ok: false, busy: false, text: '', note: '', stop: false,
+const FRI = { ok: false, busy: false, texts: [], note: '', stop: false,
   world: 'https://open.spotify.com/playlist/37i9dQZF1DX4JAvHpjipBk',
   ru: 'https://open.spotify.com/playlist/2juLz00d6TwbU9HGWMyhuO' };
 const friOn = (k) => localStorage[k] !== '0';
@@ -425,7 +425,7 @@ async function friLinks() {
   if (friOn('friWorld')) links.push(FRI.world);
   if (friOn('friRu')) {
     let url = null;
-    try { const r = await SIMX.releaseLink?.(); url = r?.url; FRI.text = r?.text || ''; } catch { /* канал недоступен */ }
+    try { const r = await SIMX.releaseLink?.(); url = r?.url; FRI.texts = r?.texts?.length ? r.texts : r?.text ? [r.text] : []; } catch { /* канал недоступен */ }
     links.push(url || FRI.ru);
   }
   return [...links, ...friExtra()];
@@ -441,26 +441,42 @@ const friExtra = () => String(localStorage.friLinks || '').split(/[\s,]+/).filte
 const friDone = () => localStorage.friDone === friKey();
 
 // Список недели из канала: «1. Исполнитель — Название», в том числе позиции, которые не влезли в плейлист Spotify (там до 100 треков)
-function friParse(text) {
-  const out = [];
-  for (const line of String(text || '').split('\n')) {
-    const m = line.trim().match(/^\d+\.\s+(.+?)\s+[—–]\s+(.+?)(?:\s*\(https?:[^)]*\))?(?:\s*\[\d\d\.\d\d\])?$/);
-    if (!m || /^\?+$/.test(m[2].trim())) continue;
-    out.push({ artist: m[1].trim(), title: m[2].trim() });
+function friParse(texts) {
+  const now = new Date();
+  const out = [], seen = new Set();
+  for (const text of texts || []) {
+    const head = String(text).match(/Релизы (\d\d)\.(\d\d)\.(\d{4})/);
+    if (!head) continue;
+    const post = new Date(Number(head[3]), Number(head[2]) - 1, Number(head[1]));
+    let week = false;
+    for (const line of String(text).split('\n')) {
+      if (/^Релизы на неделе/i.test(line.trim())) { week = true; continue; }
+      const m = line.trim().match(/^\d+\.\s+(.+?)\s+[—–]\s+(.+?)(?:\s*\(https?:[^)]*\))?(?:\s*\[(\d\d)\.(\d\d)\])?$/);
+      if (!m || /^\?+$/.test(m[2].trim())) continue;
+      // у списка недели у каждой позиции своя дата выхода, у основного списка — дата пятницы
+      const date = m[3] ? new Date(post.getFullYear(), Number(m[4]) - 1, Number(m[3])) : post;
+      if (date > now) continue; // ещё не вышло: список выложили заранее
+      const key = (m[1] + m[2]).toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ artist: m[1].trim(), title: m[2].trim(), date });
+    }
   }
   return out;
 }
 
 const friPaint = () => { const box = $('#fri-status'); if (box) box.textContent = FRI.note; };
 
-// Id песни на YouTube: сначала «Песни» YouTube Music, потом обычный поиск (там название должно содержать и исполнителя)
+// Id песни на YouTube (и все найденные кандидаты): сначала «Песни» YouTube Music, потом обычный поиск (там название должно содержать и исполнителя)
 async function friFind(e) {
   const want = simTitle(e.title);
   if (want.length < 2) return null;
   const who = simName(e.artist.split(/\s*(?:,|&|\bfeat\.?|\bи\b)\s*/i)[0]);
   const ok = (r, web) => {
     const t = simTitle(r.title);
-    if (!t || simJunk.test(r.title) || !(t === want || (!web && (t.includes(want) || want.includes(t))) || (web && t.includes(want)))) return false;
+    // короткие названия сравниваем только целиком: иначе находится чужая старая песня
+    const same = t === want || (want.length >= 6 && t.includes(want)) || (!web && t.length >= 6 && want.includes(t));
+    if (!t || simJunk.test(r.title) || !same) return false;
     return !web || !who || simName(r.title).includes(who);
   };
   for (const web of [false, true]) {
@@ -472,24 +488,43 @@ async function friFind(e) {
   return null;
 }
 
+const friYmd = (d) => `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+
 // Докачка: всё из списка недели, чего нет в медиатеке (после плейлиста Spotify), в тот же плейлист
 async function friExtras(p) {
-  const entries = friParse(FRI.text).slice(0, 200);
+  const entries = friParse(FRI.texts).slice(0, 200);
   const owned = simOwned();
   const missing = entries.filter((e) => !owned({ title: e.title, channel: e.artist }));
   if (!missing.length) return { done: 0, notFound: 0 };
-  const ids = [];
+  const found = []; // { id, entry }
   let next = 0, notFound = 0;
   const worker = async () => {
     while (next < missing.length && !FRI.stop) {
       const e = missing[next++];
       const id = await friFind(e);
-      if (id && !ids.includes(id)) ids.push(id); else if (!id) notFound++;
+      if (id && !found.some((x) => x.id === id)) found.push({ id, entry: e }); else if (!id) notFound++;
       FRI.note = `Ищу недостающее из списка канала: ${next} из ${missing.length}`;
       friPaint();
     }
   };
   await Promise.all([worker(), worker(), worker()]);
+  // найденное должно быть загружено не раньше даты релиза (минус пара дней): иначе это старая песня с таким же названием
+  FRI.note = 'Проверяю даты выхода найденного…';
+  friPaint();
+  const dates = {};
+  const queue = [...found];
+  const dateWorker = async () => {
+    while (queue.length && !FRI.stop) {
+      const chunk = queue.splice(0, 5).map((x) => x.id);
+      try { Object.assign(dates, await SIMX.dates(chunk)); } catch { /* дата неизвестна */ }
+    }
+  };
+  await Promise.all([dateWorker(), dateWorker(), dateWorker()]);
+  const ids = [];
+  for (const { id, entry } of found) {
+    const min = new Date(entry.date); min.setDate(min.getDate() - 3);
+    if (dates[id] && dates[id] >= friYmd(min)) ids.push(id); else notFound++;
+  }
   let done = 0, total = ids.length;
   while (ids.length && !FRI.stop) {
     const chunk = ids.splice(0, 50);
@@ -519,10 +554,10 @@ async function friDownload() {
     await dlStart();
     while (DL.running || DL.polling) await simSleep(700);
     let total = DL.done;
-    if (friOn('friRu') && FRI.text && !FRI.stop) {
+    if (friOn('friRu') && FRI.texts.length && !FRI.stop) {
       const r = await friExtras(p);
       total += r.done;
-      FRI.note = r.done || r.notFound ? `Из списка канала докачано: ${r.done}${r.notFound ? `, на YouTube не нашлось: ${r.notFound}` : ''}` : '';
+      FRI.note = r.done || r.notFound ? `Из списка канала докачано: ${r.done}${r.notFound ? `, не нашлось свежих версий на YouTube: ${r.notFound}` : ''}` : '';
     }
     if (total > 0) { localStorage.friDone = friKey(); toast(`Новинки скачаны: ${total}. Плейлист «${name}»`); }
   } finally {
