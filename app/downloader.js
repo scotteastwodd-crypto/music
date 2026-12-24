@@ -133,6 +133,8 @@ function dlPaint() {
   }
   const status = $('#dl-status');
   if (status) status.textContent = dlStatusText();
+  const mini = document.querySelector('.dl-mini-status');
+  if (mini) mini.textContent = dlStatusText();
   document.querySelector('#nav-downloader')?.classList.toggle('dl-running', DL.running);
 }
 
@@ -174,6 +176,7 @@ async function dlLoop() {
 
 async function dlStart(override) {
   if (DL.running) return;
+  if (override && DL.dest === 'auto') DL.dest = 'none'; // отдельные треки из поиска: без плейлиста, если не выбран
   const link = override || DL.url;
   if (!link.trim()) return toast('Сначала вставь ссылку');
   try {
@@ -200,12 +203,13 @@ async function dlDestChanged(select) {
   render();
 }
 
-function dlDestination() {
+function dlDestination(forSearch = false) {
   const select = el('select', { className: 'pill dl-select' },
-    el('option', { value: 'auto', textContent: 'Автоматически: плейлист с названием списка' }),
+    !forSearch && el('option', { value: 'auto', textContent: 'Автоматически: плейлист с названием списка' }),
     el('option', { value: 'none', textContent: 'Только в медиатеку, без плейлиста' }),
     ...playlists.filter((p) => !isReader(p)).map((p) => el('option', { value: p.id, textContent: `В плейлист «${p.name}»` })),
     el('option', { value: 'new', textContent: '＋ Новый плейлист…' }));
+  if (forSearch && DL.dest === 'auto') DL.dest = 'none'; // для отдельных треков «автоматически» — это просто медиатека
   if (DL.dest !== 'auto' && DL.dest !== 'none' && !playlists.some((p) => p.id === DL.dest)) DL.dest = 'auto'; // плейлист удалили
   select.value = DL.dest;
   select.onchange = () => dlDestChanged(select);
@@ -392,6 +396,15 @@ function dlPaintRes() {
     row.onclick = () => { if (DLS.pick.has(t.id)) DLS.pick.delete(t.id); else DLS.pick.set(t.id, t); dlPaintRes(); };
     box.append(row);
   }
+  dlPaintPickBar();
+}
+
+// Панель под списком (всегда на виду): куда добавить, кнопка «Скачать» и ход загрузки
+function dlPaintPickBar() {
+  const bar = document.getElementById('dl-pickbar');
+  if (!bar) return;
+  bar.replaceChildren();
+  bar.hidden = !DLS.pick.size && !DL.running;
   if (DLS.pick.size) {
     const go = el('button', { className: 'primary dl-go', textContent: `Скачать выбранные (${DLS.pick.size})`, disabled: DL.running });
     go.onclick = () => {
@@ -399,8 +412,10 @@ function dlPaintRes() {
       DLS.pick.clear();
       dlStart(urls);
     };
-    box.append(go);
+    bar.append(el('label', { className: 'dl-pick-dest' }, el('span', { textContent: 'Куда добавить:' }), dlDestination(true)), go,
+      el('button', { className: 'pill', textContent: 'Снять выбор', onclick: () => { DLS.pick.clear(); dlPaintRes(); } }));
   }
+  if (DL.running || DL.status) bar.append(el('div', { className: 'sub dl-mini-status', textContent: dlStatusText() }));
 }
 
 function dlSearchSection() {
@@ -410,6 +425,7 @@ function dlSearchSection() {
   setTimeout(dlPaintRes);
   return el('section', { className: 'dl-card' }, el('h3', { textContent: 'Поиск' }), input,
     el('div', { id: 'dl-res', className: 'dl-res' }),
+    el('div', { id: 'dl-pickbar', className: 'dl-pickbar', hidden: true }),
     el('div', { className: 'hint', textContent: 'Выбери один или несколько вариантов: обложка берётся оригинальная (как у сингла), звук ищется на YouTube Music с проверкой длины.' }));
 }
 

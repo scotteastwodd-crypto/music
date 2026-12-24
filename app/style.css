@@ -609,3 +609,7 @@ html:not([data-theme="classic"]) .sim-card { background: #0000005c; backdrop-fil
 .dl-hit-mark { flex: none; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; background: #ffffff14; font-weight: 700; }
 .dl-hit.on .dl-hit-mark { background: var(--accent); color: #000; }
 .dl-hit-cover.wide { object-fit: cover; object-position: center; }
+.dl-pickbar { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--dl-edge); }
+.dl-pickbar[hidden] { display: none; }
+.dl-pick-dest { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+.dl-pick-dest select { flex: 1; min-width: 180px; }
