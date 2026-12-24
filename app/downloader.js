@@ -434,7 +434,7 @@ function dlSearchSection() {
 let DL_READY = false;
 function dlHomeLinks() {
   // там, где загрузчика нет (айфон, сайт): заявка на скачивание ПК через Диск
-  if (!DLX && (CONFIG.clientId || window.desktop) && !window.desktop) return el('div', { className: 'bar dl-bar' }, pill('Скачать через ПК', () => go({ name: 'remote' })));
+  if (!DLX && !window.desktop) return el('div', { className: 'bar dl-bar' }, pill('Музыка из Telegram', () => go({ name: 'telegram' })), CONFIG.clientId && localStorage.hasPc === '1' && pill('Скачать через ПК', () => go({ name: 'remote' })));
   if (!DL_PHONE || !DL_READY) return null;
   return el('div', { className: 'bar dl-bar' }, pill('Загрузчик', () => go({ name: 'downloader' })), pill('Подборки и новинки', () => go({ name: 'similar' })));
 }

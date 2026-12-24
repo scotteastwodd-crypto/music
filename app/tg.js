@@ -75,6 +75,23 @@ async function tgFetchTracks() {
   }
 }
 
+// Отдельный экран «Музыка из Telegram» с пошаговой инструкцией (для устройств без загрузчика)
+function telegramScreen() {
+  const section = (title, ...children) => el('section', { className: 'dl-card' }, title && el('h3', { textContent: title }), ...children.filter(Boolean));
+  const steps = ['В Telegram найди @BotFather и отправь ему /newbot.', 'Придумай боту любое имя. BotFather пришлёт длинный токен: скопируй его.', 'Вставь токен ниже (один раз).',
+    'В чате с музыкой выдели много треков, нажми «Переслать» и выбери своего бота.', 'Вернись сюда и нажми «Забрать из Telegram»: треки добавятся в медиатеку.']
+    .map((t, i) => el('li', { textContent: t }));
+  const pc = el('input', { type: 'checkbox', checked: localStorage.hasPc === '1' });
+  pc.onchange = () => { localStorage.hasPc = pc.checked ? '1' : '0'; };
+  return [
+    el('header', { className: 'top' }, iconButton('back', 'Назад', () => go({ name: 'home' })), el('h1', { textContent: 'Музыка из Telegram' })),
+    section('Как перенести', el('ol', { className: 'tg-steps' }, ...steps)),
+    telegramSection(section),
+    isIOSDevice() && section('Чтобы музыка не пропала', el('div', { className: 'sub', textContent: 'На айфоне открой сайт в Safari, нажми «Поделиться» → «На экран «Домой»» и пользуйся приложением оттуда. И включи синхронизацию с Google Диском в настройках: Safari может стереть данные сайта, если его долго не открывать, а с Диска всё вернётся.' })),
+    section('', el('label', { className: 'switch' }, pc, el('span', { textContent: 'У меня есть ПК с этим плеером (покажет «Скачать через ПК» на главной)' }))),
+  ];
+}
+
 function telegramSection(section) {
   const input = el('input', { className: 'dl-key', type: 'password', value: localStorage.tgToken || '', placeholder: 'Токен бота (от @BotFather)', autocomplete: 'off' });
   input.oninput = () => { localStorage.tgToken = input.value.trim(); };
@@ -82,3 +99,5 @@ function telegramSection(section) {
     el('div', { className: 'bar' }, pill('Забрать из Telegram', tgFetchTracks)),
     el('div', { className: 'sub', textContent: 'Один раз: в Telegram открой @BotFather, отправь /newbot, придумай имя и вставь сюда выданный токен. Дальше: в чате с музыкой выдели много треков, нажми «Переслать» и выбери своего бота, потом здесь «Забрать из Telegram». Бот берёт файлы до 20 МБ, пересланное хранится у Telegram около суток. Токен лежит только на этом устройстве.' }));
 }
+
+const isIOSDevice = () => document.documentElement.classList.contains('ios') || /iPhone|iPad|iPod/.test(navigator.userAgent);
