@@ -608,3 +608,4 @@ html:not([data-theme="classic"]) .sim-card { background: #0000005c; backdrop-fil
 .dl-hit-dur { font-size: 12px; color: var(--muted); flex: none; }
 .dl-hit-mark { flex: none; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; background: #ffffff14; font-weight: 700; }
 .dl-hit.on .dl-hit-mark { background: var(--accent); color: #000; }
+.dl-hit-cover.wide { object-fit: cover; object-position: center; }

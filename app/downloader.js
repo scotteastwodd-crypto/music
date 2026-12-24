@@ -22,6 +22,7 @@ const SIMX = window.desktop?.similar || (DL_PHONE ? {
   radioById: (seed, count) => nativeDl('radioById', { seed, count }),
   releaseLink: () => nativeDl('releaseLink'),
   find: (artist, title, web) => nativeDl('find', { artist, title, web: !!web }),
+  search: (q) => nativeDl('search', { q }),
   dates: (ids) => nativeDl('dates', { ids }),
 } : null);
 
@@ -265,20 +266,70 @@ function downloaderScreen() {
 const go2home = () => go({ name: 'home' });
 
 // ---------- Поиск по названию и исполнителю (каталог Apple Music: варианты и оригинальные обложки синглов) ----------
-const DLS = { q: '', res: [], busy: false, pick: new Map(), timer: 0, ticket: 0 };
+const DLS = { q: '', res: [], yt: [], busy: false, pick: new Map(), timer: 0, ticket: 0 };
+
+// Нестрогое сравнение: кириллица переводится в латиницу, а похоже звучащие буквы сливаются (ж/zh/j, х/kh/h, й/y/i и т. д.)
+const DL_RU = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'kh', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'shch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya', і: 'i', ї: 'yi', є: 'ye', ґ: 'g' };
+const dlTranslit = (str) => String(str).toLowerCase().replace(/[а-яёіїєґ]/g, (c) => DL_RU[c] ?? c);
+function dlSkel(str) {
+  return dlTranslit(str).replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/shch/g, 'sc').replace(/zh/g, 'j').replace(/kh/g, 'h').replace(/ts/g, 'c').replace(/ch/g, 'c').replace(/sh/g, 's')
+    .replace(/yu|iu/g, 'u').replace(/ya|ia/g, 'a').replace(/ye|ie/g, 'e').replace(/y/g, 'i').replace(/w/g, 'v').replace(/ph/g, 'f')
+    .replace(/ck/g, 'k').replace(/x/g, 'ks').replace(/q/g, 'k').replace(/(.)\1+/g, '$1').replace(/\s+/g, ' ').trim();
+}
+function dlSim(a, b) {
+  if (a === b) return 1;
+  if (!a || !b) return 0;
+  const prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    let left = i, diag = i - 1;
+    for (let j = 1; j <= b.length; j++) {
+      const cur = Math.min(prev[j] + 1, left + 1, diag + (a[i - 1] === b[j - 1] ? 0 : 1));
+      diag = prev[j]; prev[j] = left = cur;
+    }
+  }
+  return 1 - prev[b.length] / Math.max(a.length, b.length);
+}
+// Насколько результат похож на запрос (0..1): каждое слово запроса ищем среди слов исполнителя, названия и альбома
+function dlScore(query, r) {
+  const q = dlSkel(query).split(' ').filter(Boolean);
+  if (!q.length) return 0;
+  const main = dlSkel(r.artist + ' ' + r.title);
+  const words = [...new Set([...main.split(' '), ...dlSkel(r.album).split(' ')].filter(Boolean))];
+  const whole = dlSkel(query).replace(/ /g, '');
+  if (whole.length >= 3 && main.replace(/ /g, '').includes(whole)) return 1;
+  let sum = 0;
+  for (const w of q) {
+    let best = 0;
+    for (const c of words) {
+      let v = dlSim(w, c);
+      if (w.length >= 3 && c.startsWith(w)) v = Math.max(v, 0.9);
+      if (v > best) best = v;
+    }
+    sum += best;
+  }
+  return sum / q.length;
+}
 
 async function dlSearch(q) {
   q = q.trim();
   const ticket = ++DLS.ticket;
-  if (q.length < 2) { DLS.res = []; DLS.busy = false; return dlPaintRes(); }
+  if (q.length < 2) { DLS.res = []; DLS.yt = []; DLS.busy = false; return dlPaintRes(); }
   DLS.busy = true;
   dlPaintRes();
   try {
-    const get = async (country) => {
-      const r = await fetch(`https://itunes.apple.com/search?entity=song&limit=25&country=${country}&term=${encodeURIComponent(q)}`);
+    const get = async (country, term) => {
+      const r = await fetch(`https://itunes.apple.com/search?entity=song&limit=25&country=${country}&term=${encodeURIComponent(term)}`);
       return (await r.json()).results || [];
     };
-    const lists = await Promise.allSettled([get('RU'), get('US')]);
+    // русские буквы пробуем и латиницей (многие исполнители записаны в каталоге по-английски: «жанулька» → zhanulka)
+    const terms = [q];
+    if (/[а-яё]/i.test(q)) terms.push(dlTranslit(q));
+    // из нескольких слов: ещё и по каждому слову отдельно (исполнитель часто находится по одному имени), ранжирует потом весь запрос
+    const words = q.split(/\s+/).filter((w) => w.length >= 3);
+    if (words.length > 1) for (const w of words.slice(0, 3)) { terms.push(w); if (/[а-яё]/i.test(w)) terms.push(dlTranslit(w)); }
+    const lists = await Promise.allSettled([...new Set(terms)].flatMap((term) => [get('RU', term), get('US', term)]));
+    const yt = SIMX?.search ? SIMX.search(q).catch(() => ({ items: [] })) : Promise.resolve({ items: [] });
     const seen = new Set(), out = [];
     for (const l of lists) for (const r of l.status === 'fulfilled' ? l.value : []) {
       if (!r.trackName || !r.artistName) continue;
@@ -293,10 +344,22 @@ async function dlSearch(q) {
       });
     }
     if (ticket !== DLS.ticket) return;
-    DLS.res = out;
+    // сначала самые похожие на то, что написано; явно посторонние убираем
+    for (const r of out) r.score = dlScore(q, r);
+    out.sort((a, b) => b.score - a.score);
+    // оставляем близкое к лучшему совпадению: если нашёлся точный исполнитель, случайные «почти такие же» слова отсекаются
+    const floor = Math.max(0.6, (out[0]?.score || 0) - 0.25);
+    const good = out.filter((r) => r.score >= floor);
+    DLS.weak = !good.length && out.length > 0;
+    DLS.res = (good.length ? good : out.slice(0, 5)).slice(0, 30);
+    // то, чего нет в каталоге (мелкие исполнители, свежее): песни из YouTube Music, обложка — кадр ролика
+    const have = new Set(out.map((r) => dlSkel(r.title)));
+    DLS.yt = ((await yt).items || []).filter((x) => x.id && x.title && !have.has(dlSkel(x.title)))
+      .map((x) => ({ id: 'yt' + x.id, yid: x.id, title: x.title, artist: '', album: 'YouTube Music', year: '', dur: 0, explicit: false,
+        small: `https://i.ytimg.com/vi/${x.id}/mqdefault.jpg`, cover: '', ytOnly: true }));
   } catch {
     if (ticket !== DLS.ticket) return;
-    DLS.res = [];
+    DLS.res = []; DLS.yt = [];
     toast('Поиск не сработал: проверь интернет');
   }
   DLS.busy = false;
@@ -313,11 +376,14 @@ function dlPaintRes() {
   if (!box) return;
   box.replaceChildren();
   if (DLS.busy) box.append(el('div', { className: 'sub', textContent: 'Ищу…' }));
-  else if (!DLS.res.length && DLS.q.trim().length >= 2) box.append(el('div', { className: 'sub', textContent: 'Ничего не нашлось. Попробуй другое написание или только название.' }));
-  for (const t of DLS.res) {
+  else if (DLS.weak) box.append(el('div', { className: 'sub', textContent: 'Точного совпадения нет. Вот самое похожее:' }));
+  if (!DLS.busy && !DLS.res.length && !(DLS.yt || []).length && DLS.q.trim().length >= 2) box.append(el('div', { className: 'sub', textContent: 'Ничего не нашлось. Попробуй другое написание или только название.' }));
+  const shown = [...DLS.res, ...(DLS.yt || [])];
+  for (const t of shown) {
+    if (t.ytOnly && t === DLS.yt[0]) box.append(el('div', { className: 'sub', textContent: 'Ещё на YouTube Music:' }));
     const on = DLS.pick.has(t.id);
     const row = el('button', { className: 'dl-hit' + (on ? ' on' : ''), title: 'Нажми, чтобы выбрать' },
-      el('img', { className: 'dl-hit-cover', src: t.small, loading: 'lazy', alt: '' }),
+      el('img', { className: 'dl-hit-cover' + (t.ytOnly ? ' wide' : ''), src: t.small, loading: 'lazy', alt: '' }),
       el('span', { className: 'dl-hit-text' },
         el('b', { textContent: t.title + (t.explicit ? ' 🅴' : '') }),
         el('span', { textContent: [t.artist, t.album, t.year].filter(Boolean).join(' · ') })),
@@ -329,7 +395,7 @@ function dlPaintRes() {
   if (DLS.pick.size) {
     const go = el('button', { className: 'primary dl-go', textContent: `Скачать выбранные (${DLS.pick.size})`, disabled: DL.running });
     go.onclick = () => {
-      const urls = [...DLS.pick.values()].map(dlPickUrl).join(' ');
+      const urls = [...DLS.pick.values()].map((t) => (t.ytOnly ? `https://www.youtube.com/watch?v=${t.yid}` : dlPickUrl(t))).join(' ');
       DLS.pick.clear();
       dlStart(urls);
     };
