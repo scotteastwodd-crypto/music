@@ -616,3 +616,4 @@ html:not([data-theme="classic"]) .sim-card { background: #0000005c; backdrop-fil
 .tg-steps { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
 .ver-row { flex-wrap: wrap; }
 .ver-actions { display: flex; gap: 6px; flex-wrap: wrap; width: 100%; padding-left: 64px; }
+.tg-connect { display: block; text-align: center; text-decoration: none; margin: 12px 0; padding: 14px; }

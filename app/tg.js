@@ -31,9 +31,47 @@ function tgAudioOf(message) {
   return null;
 }
 
+// ---------- общий бот (на бесплатном сервере): человеку нужно только нажать «Старт» в Telegram ----------
+const tgShared = () => !!(CONFIG.tgApi && CONFIG.tgBot);
+function tgCode() {
+  if (!/^[A-Za-z0-9_-]{16,64}$/.test(localStorage.tgPair || '')) {
+    const a = crypto.getRandomValues(new Uint8Array(24));
+    localStorage.tgPair = [...a].map((n) => 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'[n % 56]).join('');
+  }
+  return localStorage.tgPair;
+}
+const tgSharedUrl = (path, extra = '') => `${CONFIG.tgApi.replace(/\/$/, '')}/${path}?s=${tgCode()}${extra}`;
+
+async function tgSharedPull(silent) {
+  const info = await (await fetch(tgSharedUrl('pull'))).json();
+  if (!info.paired) { if (!silent) toast('Сначала нажми «Подключить Telegram» и «Старт» в Telegram'); return; }
+  if (!info.items.length) { if (!silent) toast('Новой музыки нет: перешли треки боту'); return; }
+  const files = [], okIds = [];
+  let failed = 0;
+  for (const item of info.items) {
+    toast(`Telegram: скачиваю ${files.length + 1} из ${info.items.length}…`);
+    try {
+      const res = await fetch(tgSharedUrl('file', `&m=${item.id}`));
+      if (!res.ok) throw new Error('код ' + res.status);
+      const blob = await res.blob();
+      const name = decodeURIComponent(res.headers.get('x-file-name') || '') || item.name;
+      files.push(new File([blob], name, { type: blob.type || 'audio/mpeg' }));
+      okIds.push(item.id);
+    } catch (e) { failed++; console.error(e); }
+  }
+  if (files.length) await addFiles(files);
+  if (okIds.length) await fetch(tgSharedUrl('ack'), { method: 'POST', body: JSON.stringify({ ids: okIds }) }).catch(() => {});
+  toast(`Telegram: добавлено ${files.length}` + (failed ? `, не скачалось: ${failed}` : ''));
+}
+
 async function tgFetchTracks(silent = false) {
   if (silent !== true) silent = false;
   if (tgBusy) return silent || toast('Уже забираю из Telegram');
+  if (tgShared() && !tgToken()) {
+    tgBusy = true;
+    try { await tgSharedPull(silent); } catch (e) { if (!silent) toast('Telegram: ' + e.message); else console.warn(e); } finally { tgBusy = false; }
+    return;
+  }
   if (!tgToken()) return silent || toast('Сначала вставь токен бота');
   tgBusy = true;
   try {
@@ -80,15 +118,34 @@ async function tgFetchTracks(silent = false) {
 // Отдельный экран «Музыка из Telegram» с пошаговой инструкцией (для устройств без загрузчика)
 function telegramScreen() {
   const section = (title, ...children) => el('section', { className: 'dl-card' }, title && el('h3', { textContent: title }), ...children.filter(Boolean));
-  const steps = ['В Telegram найди @BotFather и отправь ему /newbot.', 'Придумай боту любое имя. BotFather пришлёт длинный токен: скопируй его.', 'Вставь токен ниже (один раз).',
-    'В чате с музыкой выдели много треков, нажми «Переслать» и выбери своего бота.', 'Вернись сюда и нажми «Забрать из Telegram»: треки добавятся в медиатеку.']
-    .map((t, i) => el('li', { textContent: t }));
   const pc = el('input', { type: 'checkbox', checked: localStorage.hasPc === '1' });
   pc.onchange = () => { localStorage.hasPc = pc.checked ? '1' : '0'; };
+  const status = el('div', { className: 'sub', id: 'tg-status' });
+  const step = (n, text) => el('li', {}, el('b', { textContent: n + ' ' }), text);
+  const shared = tgShared() && !tgToken();
+  if (shared) {
+    fetch(tgSharedUrl('status')).then((r) => r.json()).then((j) => {
+      status.textContent = j.paired ? (j.pending ? `Telegram подключён. Ждут в боте: ${j.pending}. Открой этот экран ещё раз или перезапусти приложение, и они добавятся.` : 'Telegram подключён. Просто пересылай музыку боту.') : 'Пока не подключено: нажми кнопку выше.';
+    }).catch(() => { status.textContent = 'Нет связи с ботом: проверь интернет.'; });
+  }
+  const sharedBlock = section('Как перенести музыку из Telegram (2 минуты, один раз)',
+    el('ol', { className: 'tg-steps' },
+      step('1.', 'Нажми большую кнопку ниже «Подключить Telegram». Откроется Telegram и наш бот.'),
+      step('2.', 'В Telegram внизу нажми синюю кнопку «Старт» (или «Запустить»). Бот ответит «Готово».'),
+      step('3.', 'Зайди в любой чат, где есть музыка. Нажми пальцем на трек и подержи, потом выбери остальные треки.'),
+      step('4.', 'Внизу нажми «Переслать» (стрелка), найди в списке нашего бота и выбери его. Треки уйдут боту.'),
+      step('5.', 'Вернись в это приложение. Музыка добавится сама (если нет, закрой и открой приложение).')),
+    el('a', { className: 'primary dl-go tg-connect', href: `https://t.me/${CONFIG.tgBot}?start=${tgCode()}`, target: '_blank', rel: 'noopener', textContent: 'Подключить Telegram' }),
+    el('div', { className: 'bar' }, pill('Забрать из Telegram сейчас', () => tgFetchTracks())),
+    status,
+    el('div', { className: 'sub', textContent: 'Бот берёт файлы до 20 МБ. Чужие чаты бот не читает, он видит только то, что ты ему переслал.' }));
+  const ownSteps = ['В Telegram найди @BotFather и отправь ему /newbot.', 'Придумай боту любое имя. BotFather пришлёт длинный токен: скопируй его.', 'Вставь токен ниже (один раз).',
+    'В чате с музыкой выдели много треков, нажми «Переслать» и выбери своего бота.', 'Вернись сюда и открой приложение заново или нажми «Забрать из Telegram».']
+    .map((t) => el('li', { textContent: t }));
   return [
     el('header', { className: 'top' }, iconButton('back', 'Назад', () => go({ name: 'home' })), el('h1', { textContent: 'Музыка из Telegram' })),
-    section('Как перенести', el('ol', { className: 'tg-steps' }, ...steps)),
-    telegramSection(section),
+    shared ? sharedBlock : section('Как перенести', el('ol', { className: 'tg-steps' }, ...ownSteps)),
+    shared ? el('details', { className: 'dl-keys' }, el('summary', { textContent: 'У меня свой бот (для опытных)' }), telegramSection(section)) : telegramSection(section),
     isIOSDevice() && section('Чтобы музыка не пропала', el('div', { className: 'sub', textContent: 'На айфоне открой сайт в Safari, нажми «Поделиться» → «На экран «Домой»» и пользуйся приложением оттуда. И включи синхронизацию с Google Диском в настройках: Safari может стереть данные сайта, если его долго не открывать, а с Диска всё вернётся.' })),
     section('', el('label', { className: 'switch' }, pc, el('span', { textContent: 'У меня есть ПК с этим плеером (покажет «Скачать через ПК» на главной)' }))),
   ];
@@ -107,7 +164,7 @@ const isIOSDevice = () => document.documentElement.classList.contains('ios') || 
 // Само: при открытии приложения и когда возвращаешься в него (если токен уже введён)
 let tgLast = 0;
 function tgAuto() {
-  if (!tgToken() || document.hidden || !navigator.onLine || !db || Date.now() - tgLast < 60000) return;
+  if ((!tgToken() && !(tgShared() && localStorage.tgPair)) || document.hidden || !navigator.onLine || !db || Date.now() - tgLast < 60000) return;
   tgLast = Date.now();
   tgFetchTracks(true);
 }
