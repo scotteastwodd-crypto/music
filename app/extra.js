@@ -468,12 +468,12 @@ applySpeed();
 
 // ---------- пропуск начала и конца трека ----------
 // Тишину ищем в самом файле: берём самые тихие места с краёв, где громкость почти нулевая.
-async function findSilence(id) {
+async function findSilence(id, QUIET = 0.005) {
   const t = byId(id);
   const file = await done(store('files').get(id));
   if (!file) { toast('Сначала скачай трек на это устройство'); return null; }
   if ((t?.duration || 0) > 30 * 60) { toast('Трек слишком длинный для поиска: укажи время вручную'); return null; }
-  const pcm = await new OfflineAudioContext(2, 1, 48000).decodeAudioData(await (await playableFile(file)).arrayBuffer());
+  const pcm = await new OfflineAudioContext(2, 1, 22050).decodeAudioData(await (await playableFile(file)).arrayBuffer());
   const window = Math.floor(pcm.sampleRate * 0.05);
   const count = Math.floor(pcm.length / window);
   const loud = new Float32Array(count);
@@ -485,7 +485,7 @@ async function findSilence(id) {
       loud[w] = Math.max(loud[w], peak);
     }
   }
-  const QUIET = 0.012; // примерно −38 дБ
+  // QUIET: 0,005 (примерно −46 дБ) считаем тишиной; порог мягкий, чтобы не задеть тихие вступления и затухания
   const first = loud.findIndex((v) => v > QUIET);
   if (first < 0) return { start: 0, end: 0 };
   let last = count - 1;
@@ -494,6 +494,81 @@ async function findSilence(id) {
   const start = round(Math.max(0, first * 0.05 - 0.15));
   const end = round(Math.max(0, pcm.duration - (last + 1) * 0.05 - 0.15));
   return { start: start >= 0.4 ? start : 0, end: end >= 0.6 ? end : 0 };
+}
+
+// ---------- автоматическая обрезка тишины ----------
+// Файлы не меняются: у трека запоминаются секунды тишины в начале и в конце, и плеер их пропускает.
+// Проверяем по одному треку, пока играет музыка — только следующий, на паузе — понемногу всё остальное.
+const autoTrimOn = () => localStorage.autoTrim !== 'off';
+let trimming = false;
+const needsTrimCheck = (t) => !t.quietChecked && onDevice.has(t.id) && (t.duration || 0) <= 30 * 60;
+async function trimCheck(id) {
+  const t = byId(id);
+  if (!t || !needsTrimCheck(t)) return false;
+  try {
+    const found = await findSilence(id);
+    if (byId(id) !== t) return false; // пока считали, трек удалили
+    if (found) {
+      // что пользователь задал сам, не трогаем
+      if (!t.trimStart && found.start) t.trimStart = found.start;
+      if (!t.trimEnd && found.end) t.trimEnd = found.end;
+      if ((t.trimStart || 0) + (t.trimEnd || 0) > (t.duration || Infinity) - 5) { delete t.trimStart; delete t.trimEnd; }
+    }
+    t.quietChecked = 1;
+    await done(store('tracks', 'readwrite').put(t)); // без отметки «изменён»: это не правка пользователя
+    return true;
+  } catch (err) {
+    console.error(err);
+    t.quietChecked = 1; // файл не читается: второй раз не пробуем
+    return false;
+  }
+}
+async function trimAhead() {
+  if (trimming || !autoTrimOn() || !db) return;
+  const next = plan[position + 1];
+  const id = audio.paused ? tracks.find(needsTrimCheck)?.id : next && byId(next) && needsTrimCheck(byId(next)) ? next : null;
+  if (!id) return;
+  trimming = true;
+  try { await trimCheck(id); } finally { trimming = false; }
+}
+setInterval(() => { if (!document.hidden || !audio.paused) trimAhead(); }, 3000);
+
+// «Обрезать тишину у всех треков» разом, с отчётом
+async function trimAll() {
+  const list = tracks.filter(needsTrimCheck);
+  if (!list.length) return toast('Все треки уже проверены');
+  let n = 0, cut = 0;
+  while (trimming) await idle();
+  trimming = true;
+  try {
+    for (const t of list) {
+      n++;
+      toast(`Проверяю тишину: ${n} из ${list.length}`);
+      const before = (t.trimStart || 0) + (t.trimEnd || 0);
+      if (await trimCheck(t.id) && (t.trimStart || 0) + (t.trimEnd || 0) > before) cut++;
+      await idle();
+    }
+  } finally { trimming = false; }
+  render();
+  toast(`Готово: тишина убрана у ${cut} из ${list.length} треков`);
+}
+// сбросить: вернуть начало и конец всех треков, как в файле (то, что задано вручную, тоже)
+async function trimReset() {
+  if (!await ask('Вернуть начало и конец всех треков как в файле? Заданное вручную тоже сбросится.', '', false)) return;
+  for (const t of tracks) {
+    if (!t.trimStart && !t.trimEnd && !t.quietChecked) continue;
+    delete t.trimStart; delete t.trimEnd; t.quietChecked = 1; // проверен: само больше не обрезается
+    await done(store('tracks', 'readwrite').put(t));
+  }
+  render();
+  toast('Начало и конец треков возвращены');
+}
+function trimSwitch() {
+  const box = el('input', { type: 'checkbox', checked: autoTrimOn() });
+  box.onchange = () => { localStorage.autoTrim = box.checked ? 'on' : 'off'; if (box.checked) toast('Буду убирать тишину в начале и конце треков (сами файлы не меняются)'); };
+  return el('div', { className: 'trim-settings' },
+    el('label', { className: 'switch' }, box, ' Убирать тишину в начале и конце треков (само)'),
+    el('div', { className: 'bar' }, pill('Проверить все треки сейчас', trimAll), pill('Вернуть как в файлах', trimReset)));
 }
 
 // дошли до обрезанного конца — как будто трек закончился
