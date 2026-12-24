@@ -550,19 +550,23 @@ async function friDownload() {
   if (!FRI.ok) return toast('Новинки качает программа для Windows');
   if (DL.running || SIM.downloading) return toast('Загрузчик занят: дождись окончания текущей загрузки');
   const links = await friLinks();
-  if (!links.length) return toast('Выбери хотя бы один источник новинок');
+  const textOnly = !links.length && friOn('friRu') && FRI.texts.length > 0; // у свежего списка канала ещё нет плейлиста Spotify: качаем по тексту списка
+  if (!links.length && !textOnly) return toast(friOn('friRu') && !FRI.texts.length ? 'В канале пока нет свежего списка новинок' : 'Выбери хотя бы один источник новинок');
   const name = friName();
   const p = playlists.find((x) => x.name === name && !isReader(x)) || await dlNewPlaylist(name);
   friRegister();
-  Object.assign(DL, { url: links.join(' '), dest: p.id, mode: 0 });
   FRI.busy = true;
   render();
   try {
     FRI.stop = false;
     FRI.note = '';
-    await dlStart();
-    while (DL.running || DL.polling) await simSleep(700);
-    let total = DL.done;
+    let total = 0;
+    if (links.length) {
+      Object.assign(DL, { url: links.join(' '), dest: p.id, mode: 0 });
+      await dlStart();
+      while (DL.running || DL.polling) await simSleep(700);
+      total = DL.done;
+    }
     if (friOn('friRu') && FRI.texts.length && !FRI.stop) {
       const r = await friExtras(p);
       total += r.done;
