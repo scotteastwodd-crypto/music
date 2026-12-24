@@ -457,9 +457,11 @@ function friParse(texts) {
     const head = String(text).match(/Релизы (\d\d)\.(\d\d)\.(\d{4})/);
     if (!head) continue;
     const post = new Date(Number(head[3]), Number(head[2]) - 1, Number(head[1]));
-    let week = false;
+    let week = false, album = false;
     for (const line of String(text).split('\n')) {
       if (/^Релизы на неделе/i.test(line.trim())) { week = true; continue; }
+      if (/^\[\s*Альбом/i.test(line.trim())) { album = true; continue; }
+      if (/^\[\s*Сингл/i.test(line.trim())) { album = false; continue; }
       const m = line.trim().match(/^\d+\.\s+(.+?)\s+[—–]\s+(.+?)(?:\s*\(https?:[^)]*\))?(?:\s*\[(\d\d)\.(\d\d)\])?$/);
       if (!m || /^\?+$/.test(m[2].trim())) continue;
       // у списка недели у каждой позиции своя дата выхода, у основного списка — дата пятницы
@@ -469,7 +471,7 @@ function friParse(texts) {
       const key = (m[1] + m[2]).toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);
-      out.push({ artist: m[1].trim(), title: m[2].trim(), date });
+      out.push({ artist: m[1].trim(), title: m[2].trim(), date, album });
     }
   }
   return out;
@@ -501,14 +503,35 @@ async function friFind(e) {
   return null;
 }
 
+// Альбом в YouTube Music: плейлист со всеми треками (подходит название и исполнитель)
+async function friFindAlbum(e) {
+  const want = simTitle(e.title);
+  if (want.length < 2) return null;
+  const who = simName(e.artist.split(/\s*(?:,|&|\bfeat\.?|\bи\b)\s*/i)[0]);
+  try {
+    const items = (await SIMX.album(e.artist, e.title)).items || [];
+    for (const c of items) {
+      const t = simTitle(c.title);
+      const sameTitle = t === want || (want.length >= 5 && (t.includes(want) || want.includes(t)) && t.length >= 5);
+      const sameWho = !who || !c.channel || simName(c.channel).includes(who) || simName(c.title).includes(who) || who.includes(simName(c.channel).replace(/topic$/, ''));
+      if (sameTitle && sameWho) return c.id;
+    }
+  } catch { /* альбом не нашёлся */ }
+  return null;
+}
+
 const friYmd = (d) => `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
 
 // Докачка: всё из списка недели, чего нет в медиатеке (после плейлиста Spotify), в тот же плейлист
 async function friExtras(p) {
   const entries = friParse(FRI.texts).slice(0, 200);
   const owned = simOwned();
-  const missing = entries.filter((e) => !owned({ title: e.title, channel: e.artist }));
-  if (!missing.length) return { done: 0, notFound: 0 };
+  const allMissing = entries.filter((e) => !owned({ title: e.title, channel: e.artist }));
+  const missing = allMissing.filter((e) => !e.album); // синглы: ищем отдельные треки
+  const gotAlbums = String(localStorage.friAlbums || '').split('|');
+  const albumKey = (e) => simName(e.artist) + '~' + simTitle(e.title);
+  const albums = allMissing.filter((e) => e.album && !gotAlbums.includes(albumKey(e))); // альбомы: качаем целиком, уже скачанные не повторяем
+  if (!allMissing.length) return { done: 0, notFound: 0 };
   const found = []; // { id, entry }
   let next = 0, notFound = 0;
   const worker = async () => {
@@ -539,6 +562,23 @@ async function friExtras(p) {
     if (dates[id] && dates[id] >= friYmd(min)) ids.push(id); else notFound++;
   }
   let done = 0, total = ids.length;
+  // альбомы: все треки альбома в этот же плейлист
+  const albumUrls = []; let albumLost = 0;
+  for (const e of albums) {
+    if (FRI.stop) break;
+    FRI.note = 'Ищу альбом: ' + e.artist + ' — ' + e.title; friPaint();
+    const id = await friFindAlbum(e);
+    if (id) { albumUrls.push('https://www.youtube.com/playlist?list=' + id); gotAlbums.push(albumKey(e)); localStorage.friAlbums = gotAlbums.filter(Boolean).slice(-300).join('|'); } else albumLost++;
+  }
+  notFound += albumLost;
+  while (albumUrls.length && !FRI.stop) {
+    const chunk = albumUrls.splice(0, 3);
+    Object.assign(DL, { url: chunk.join(' '), dest: p.id, mode: 0 });
+    await dlStart();
+    if (!DL.running) break;
+    while (DL.running || DL.polling) { FRI.note = 'Качаю альбомы: треков ' + (done + DL.done); friPaint(); await simSleep(700); }
+    done += DL.done;
+  }
   while (ids.length && !FRI.stop) {
     const chunk = ids.splice(0, 50);
     Object.assign(DL, { url: `https://www.youtube.com/watch_videos?video_ids=${chunk.join('%2C')}`, dest: p.id, mode: 0 });
