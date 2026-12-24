@@ -146,6 +146,31 @@ function dlStatusText() {
   return parts.filter(Boolean).join('  ·  ');
 }
 
+// ---------- Очередь на диске: если свет выключили или приложение закрыли, при запуске предложим продолжить ----------
+const DLJOB = 'dlJob';
+const dlJobGet = () => { try { return JSON.parse(localStorage[DLJOB] || 'null'); } catch { return null; } };
+const dlJobSave = (job) => { try { localStorage[DLJOB] = JSON.stringify(job); } catch { /* память переполнена */ } };
+const dlJobClear = () => { delete localStorage[DLJOB]; };
+// сколько ссылок уже обработано, берём из надписи загрузчика («Ссылок обработано: 2 из 5»)
+function dlJobProgress(status) {
+  const job = dlJobGet();
+  const m = /(?:Ссылок обработано|ссылка)\D*(\d+)\D+(\d+)/i.exec(status || '');
+  if (!job || !m) return;
+  const done = Math.min(Number(m[1]) - (/ссылка/i.test(status) && !/обработано/i.test(status) ? 1 : 0), job.urls.length);
+  if (done > (job.done || 0)) { job.done = done; dlJobSave(job); }
+}
+
+async function dlResumeOffer() {
+  const job = dlJobGet();
+  if (!job || DL.running || !Array.isArray(job.urls)) return;
+  const rest = job.urls.slice(job.done || 0);
+  if (!rest.length || Date.now() - (job.at || 0) > 7 * 86400000) return dlJobClear();
+  const yes = await ask(`Прошлая загрузка не закончилась (осталось ссылок: ${rest.length}). Продолжить с того места, где остановились?`, '', false);
+  if (!yes) return dlJobClear();
+  DL.dest = job.dest || 'none'; DL.mode = job.mode === 1 ? 1 : 0; DL.unc = job.unc !== false;
+  await dlStart(rest.join(' '));
+}
+
 async function dlLoop() {
   if (DL.polling) return;
   DL.polling = true;
@@ -156,11 +181,14 @@ async function dlLoop() {
       for (const file of r.files || []) DL.queue = DL.queue.then(() => dlImport(file));
       DL.pct = r.pct;
       DL.status = r.status || DL.status;
+      dlJobProgress(DL.status);
       dlPaint();
-      if (!r.running) break;
+      if (!r.running) { DL.finishedOk = true; break; }
       await dlSleep(700);
     }
     await DL.queue;
+    if (DL.finishedOk || DL.cancelling) dlJobClear();
+    DL.finishedOk = false;
   } catch (e) {
     console.error(e);
     DL.status = `Ошибка: ${dlError(e)}`;
@@ -185,6 +213,7 @@ async function dlStart(override) {
     return toast(dlError(e));
   }
   Object.assign(DL, { running: true, pct: -1, status: 'Запускаю…', done: 0, failed: 0, added: [], destAtStart: DL.dest, lastRender: Date.now() });
+  dlJobSave({ urls: link.split(/[\s,]+/).filter((u) => /^(https?:|mymusic-track:)/i.test(u)), done: 0, dest: DL.dest, mode: DL.mode, unc: DL.unc, at: Date.now() });
   render();
   dlLoop();
 }
@@ -449,5 +478,6 @@ function dlHomeLinks() {
     if (DL_PHONE) setTimeout(() => { try { render(); } catch { /* ещё не готово */ } }, 1500);
     const r = await DLX.poll();
     if (r.running) { DL.running = true; DL.root = r.root || ''; dlLoop(); } // страницу перезагрузили, а загрузка идёт
+    else setTimeout(() => dlResumeOffer().catch(() => {}), 4000); // прошлая загрузка оборвалась: предложим продолжить
   } catch { /* первая проверка не важна */ }
 })();
