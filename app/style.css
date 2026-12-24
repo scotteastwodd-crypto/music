@@ -614,3 +614,5 @@ html:not([data-theme="classic"]) .sim-card { background: #0000005c; backdrop-fil
 .dl-pick-dest { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
 .dl-pick-dest select { flex: 1; min-width: 180px; }
 .tg-steps { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+.ver-row { flex-wrap: wrap; }
+.ver-actions { display: flex; gap: 6px; flex-wrap: wrap; width: 100%; padding-left: 64px; }
