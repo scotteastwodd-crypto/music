@@ -81,13 +81,13 @@ function diagScreen() {
       r.fix && el('div', { className: 'sub', textContent: 'Что делать: ' + r.fix.text }),
       r.fix?.run && el('div', { className: 'bar' }, pill(r.fix.label || 'Исправить', r.fix.run)))));
     const bad = rows.filter((r) => !r.ok).length;
-    list.append(el('div', { className: 'sub', style: 'margin-top:10px', textContent: bad ? `Нужно внимания: ${bad}.` : 'Всё в порядке.' }));
+    list.append(el('div', { className: 'sub', style: 'padding:12px 16px', textContent: bad ? `Нужно внимания: ${bad}.` : 'Всё в порядке.' }));
   };
   draw();
   return [
     el('header', { className: 'top' }, iconButton('back', 'Назад', () => go({ name: 'settings' })), el('h1', { textContent: 'Диагностика' })),
     list,
-    el('div', { className: 'bar' }, pill('Проверить снова', () => { list.replaceChildren(el('div', { className: 'sub', textContent: 'Проверяю…' })); draw(); })),
+    el('div', { className: 'bar', style: 'margin-bottom:24px' }, pill('Проверить снова', () => { list.replaceChildren(el('div', { className: 'sub', textContent: 'Проверяю…' })); draw(); })),
   ];
 }
 
@@ -132,6 +132,7 @@ function restoreSettingsBackup() {
 
 // ---------- «Что нового» ----------
 const CHANGELOG = {
+  '1.57': ['Музыка из бота появляется в плеере сама, за несколько секунд', 'Обложки песен из Telegram теперь переносятся', 'Поправлен вид экрана диагностики'],
   '1.56': ['Загрузчик в телефоне ищет оригиналы без цензуры на SoundCloud', 'Не качает ремиксы, концерты и клипы', 'Бот: ссылки Spotify, автоматическое сообщение о новинках в 00:00 по Москве'],
   '1.55': ['Бот: новинки по жанрам (/new), подписки на артистов (/follow), выбор mp3 или m4a (/format)', 'Резервная копия настроек и плейлистов одним небольшим файлом', 'Этот экран «Что нового» после обновления'],
   '1.54': ['Если что-то сломалось, приложение объяснит что и подскажет, как исправить', 'Новый раздел «Диагностика» в настройках'],

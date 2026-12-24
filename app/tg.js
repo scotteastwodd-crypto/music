@@ -79,7 +79,11 @@ async function tgSharedPull(silent) {
       if (!res.ok) throw new Error('код ' + res.status);
       const blob = await res.blob();
       const name = decodeURIComponent(res.headers.get('x-file-name') || '') || item.name;
-      files.push(new File([blob], name, { type: blob.type || 'audio/mpeg' }));
+      const file = new File([blob], name, { type: blob.type || 'audio/mpeg' });
+      if (item.thumb) {
+        try { const cr = await fetch(tgSharedUrl('file', `&m=${item.id}&t=1`)); if (cr.ok) file.meta = { cover: await cr.blob() }; } catch { /* без обложки */ }
+      }
+      files.push(file);
       okIds.push(item.id);
     } catch (e) { failed++; console.error(e); }
   }
@@ -219,5 +223,13 @@ function tgAuto() {
   tgLast = Date.now();
   tgFetchTracks(true);
 }
+// пока плеер открыт: раз в 10 секунд спрашиваем бота, не прислали ли музыку (одно лёгкое чтение, не нагружает бота)
+setInterval(async () => {
+  if (document.hidden || !navigator.onLine || !tgShared() || tgToken() || !localStorage.tgPair || !db || tgBusy) return;
+  try {
+    const r = await (await fetch(tgSharedUrl('poll'))).json();
+    if (r.n) { tgLast = Date.now(); tgFetchTracks(true); }
+  } catch { /* нет сети */ }
+}, 10000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(tgAuto, 1500); });
 setTimeout(tgAuto, 6000);

@@ -618,5 +618,5 @@ html:not([data-theme="classic"]) .sim-card { background: #0000005c; backdrop-fil
 .ver-actions { display: flex; gap: 6px; flex-wrap: wrap; width: 100%; padding-left: 64px; }
 .tg-connect { display: block; text-align: center; text-decoration: none; margin: 12px 0; padding: 14px; }
 .tg-cmd { padding: 8px 10px; border-radius: 8px; background: rgba(255,255,255,.08); word-break: break-all; font-size: 13px; }
-.diag-row { padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,.08); }
+.diag-row { padding: 12px 16px; border-bottom: 1px solid rgba(255,255,255,.08); }
 .diag-row:last-of-type { border-bottom: 0; }
