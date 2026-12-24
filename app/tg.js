@@ -42,6 +42,24 @@ function tgCode() {
 }
 const tgSharedUrl = (path, extra = '') => `${CONFIG.tgApi.replace(/\/$/, '')}/${path}?s=${tgCode()}${extra}`;
 
+// Куда класть пришедшую из Telegram музыку: спросить, только в общий список или сразу в выбранный плейлист
+async function tgAddFiles(files) {
+  const dest = localStorage.tgDest || 'ask';
+  if (dest === 'ask') return addFiles(files);
+  const ids = await addFiles(files, { quiet: true });
+  const unique = [...new Set(ids || [])];
+  if (dest !== 'none') {
+    const playlist = playlists.find((p) => p.id === dest);
+    if (playlist && canAdd(playlist)) {
+      const fresh = unique.filter((x) => !playlist.tracks.includes(x));
+      playlist.tracks.push(...fresh);
+      await savePlaylist(playlist);
+      toast(addedMessage(playlist, fresh.length, unique.length));
+    } else if (unique.length) askDestination(unique); // плейлист удалили: спросим как обычно
+  } else if (unique.length) toast(`Telegram: добавлено в общий список: ${unique.length}`);
+  render();
+}
+
 async function tgSharedPull(silent) {
   const info = await (await fetch(tgSharedUrl('pull'))).json();
   if (!info.paired) { if (!silent) toast('Сначала нажми «Подключить Telegram» и «Старт» в Telegram'); return; }
@@ -59,7 +77,7 @@ async function tgSharedPull(silent) {
       okIds.push(item.id);
     } catch (e) { failed++; console.error(e); }
   }
-  if (files.length) await addFiles(files);
+  if (files.length) await tgAddFiles(files);
   if (okIds.length) await fetch(tgSharedUrl('ack'), { method: 'POST', body: JSON.stringify({ ids: okIds }) }).catch(() => {});
   toast(`Telegram: добавлено ${files.length}` + (failed ? `, не скачалось: ${failed}` : ''));
 }
@@ -100,7 +118,7 @@ async function tgFetchTracks(silent = false) {
     }
     if (files.length) {
       const before = tracks.length;
-      await addFiles(files);
+      await tgAddFiles(files);
       added = Math.max(0, tracks.length - before);
     }
     // забранное подтверждаем, чтобы оно не пришло второй раз (offset уйдёт со следующим запросом)
@@ -125,6 +143,12 @@ function telegramScreen() {
   const pc = el('input', { type: 'checkbox', checked: localStorage.hasPc === '1' });
   pc.onchange = () => { localStorage.hasPc = pc.checked ? '1' : '0'; };
   const status = el('div', { className: 'sub', id: 'tg-status' });
+  const destSelect = el('select', { className: 'pill dl-select' },
+    el('option', { value: 'ask', textContent: 'Спрашивать каждый раз' }),
+    el('option', { value: 'none', textContent: 'Только в общий список' }),
+    ...playlists.filter((p) => !isReader(p)).map((p) => el('option', { value: p.id, textContent: `В плейлист «${p.name}»` })));
+  destSelect.value = [...destSelect.options].some((o) => o.value === localStorage.tgDest) ? localStorage.tgDest : 'ask';
+  destSelect.onchange = () => { localStorage.tgDest = destSelect.value; toast('Сохранено'); };
   const step = (n, text) => el('li', { textContent: text });
   const shared = tgShared() && !tgToken();
   if (shared) {
@@ -154,6 +178,7 @@ function telegramScreen() {
       el('div', { className: 'sub', textContent: `Открой Telegram, найди бота @${CONFIG.tgBot}, нажми «Старт» и отправь ему это сообщение целиком:` }),
       el('div', { className: 'bar' }, el('code', { className: 'tg-cmd', textContent: `/start ${tgCode()}` }),
         pill('Скопировать', async () => { try { await navigator.clipboard.writeText(`/start ${tgCode()}`); toast('Скопировано, вставь в чат с ботом'); } catch { toast('Выдели и скопируй текст вручную'); } }))),
+    el('label', { className: 'dl-pick-dest' }, el('span', { textContent: 'Куда класть пришедшую музыку:' }), destSelect),
     status,
     el('div', { className: 'sub', textContent: 'Музыка добавляется сама, пока открыт этот экран (проверяю раз в 20 секунд, 5 минут). Кнопка ниже нужна, только если хочешь проверить прямо сейчас.' }),
     el('div', { className: 'bar' }, pill('Проверить, пришла ли музыка', () => tgFetchTracks())),
