@@ -430,8 +430,15 @@ async function friLinks() {
   }
   return [...links, ...friExtra()];
 }
-const friDay = () => { // дата последней пятницы (сегодня, если сегодня пятница)
-  const d = new Date(); d.setHours(0, 0, 0, 0);
+// Сегодняшняя дата по Москве (пятница начинается в 00:00 МСК, как у канала и бота), независимо от часового пояса телефона/ПК
+const mskToday = () => {
+  try {
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Moscow', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date()).map((x) => [x.type, x.value]));
+    return new Date(Number(p.year), Number(p.month) - 1, Number(p.day));
+  } catch { const d = new Date(); d.setHours(0, 0, 0, 0); return d; }
+};
+const friDay = () => { // дата последней пятницы по МСК (сегодня, если сегодня пятница)
+  const d = mskToday();
   d.setDate(d.getDate() - ((d.getDay() + 2) % 7));
   return d;
 };
@@ -442,7 +449,7 @@ const friDone = () => localStorage.friDone === friKey();
 
 // Список недели из канала: «1. Исполнитель — Название», в том числе позиции, которые не влезли в плейлист Spotify (там до 100 треков)
 function friParse(texts) {
-  const now = new Date();
+  const now = mskToday();
   const out = [], seen = new Set();
   for (const text of texts || []) {
     const head = String(text).match(/Релизы (\d\d)\.(\d\d)\.(\d{4})/);
@@ -568,7 +575,7 @@ async function friDownload() {
 
 // Плашка на главной: пятница, суббота и воскресенье, пока новинки не скачаны и плашку не закрыли
 function friBanner() {
-  const day = new Date().getDay();
+  const day = mskToday().getDay();
   if (!FRI.ok || ![5, 6, 0].includes(day) || friDone() || localStorage.friHide === friKey()) return null;
   return el('div', { className: 'dl-card fri-banner' },
     el('div', { className: 'title', textContent: 'Новинки пятницы' }),
