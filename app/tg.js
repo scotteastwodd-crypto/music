@@ -238,13 +238,45 @@ function webSearchBlock(getQuery) {
         el('div', { className: 'sub', textContent: Math.floor(x.dur / 60) + ':' + String(x.dur % 60).padStart(2, '0') }),
         el('div', { className: 'bar' }, pill('Добавить', async (e) => {
           e.currentTarget.textContent = 'Скачиваю…';
-          try { await fetch(tgSharedUrl('send', '&id=' + x.id), { method: 'POST' }); toast('Скачиваю: ' + x.title); setTimeout(() => tgFetchTracks(true), 6000); setTimeout(() => tgFetchTracks(true), 15000); } catch { toast('Не получилось, попробуй ещё раз'); }
+          if (await webSend(x)) { toast('Скачиваю: ' + x.title); e.currentTarget.textContent = 'Скачивается'; } else { toast('Нет связи: добавил в очередь, скачаю, когда появится'); e.currentTarget.textContent = 'В очереди'; }
         })))));
     } catch (e) { status.textContent = 'Не получилось найти: ' + e.message; }
   };
   box.append(el('h3', { textContent: 'Найти в интернете' }), status, el('div', { className: 'bar' }, pill('Искать', run)), out);
   return box;
 }
+
+// Очередь «скачать позже»: если нет сети или бот не ответил, трек ждёт и отправляется сам
+const webQueue = () => { try { return JSON.parse(localStorage.webQueue || '[]'); } catch { return []; } };
+async function webSend(x) {
+  try {
+    if (!navigator.onLine) throw new Error('offline');
+    const r = await fetch(tgSharedUrl('send', '&id=' + x.id), { method: 'POST' });
+    if (!r.ok) throw new Error('код ' + r.status);
+    setTimeout(() => tgFetchTracks(true), 6000); setTimeout(() => tgFetchTracks(true), 15000);
+    return true;
+  } catch {
+    const q = webQueue().filter((i) => i.id !== x.id); q.push({ id: x.id, title: x.title });
+    localStorage.webQueue = JSON.stringify(q.slice(-30));
+    return false;
+  }
+}
+let flushing = false;
+async function webFlush() {
+  const q = webQueue();
+  if (!q.length || flushing || !navigator.onLine || !tgShared() || !localStorage.tgPair) return;
+  flushing = true;
+  try {
+    const left = [];
+    for (const x of q) {
+      try { const r = await fetch(tgSharedUrl('send', '&id=' + x.id), { method: 'POST' }); if (!r.ok) throw new Error(); } catch { left.push(x); }
+    }
+    localStorage.webQueue = JSON.stringify(left);
+    if (left.length < q.length) { toast('Из очереди отправлено на скачивание: ' + (q.length - left.length)); setTimeout(() => tgFetchTracks(true), 8000); }
+  } finally { flushing = false; }
+}
+window.addEventListener('online', () => setTimeout(webFlush, 1500));
+setInterval(webFlush, 30000);
 
 // Подписать бота на любимых артистов из библиотеки (до 10): он напишет, когда выйдет новый трек
 async function followLibraryArtists() {
