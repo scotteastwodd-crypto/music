@@ -424,9 +424,9 @@ async function friLinks() {
   const links = [];
   if (friOn('friWorld')) links.push(FRI.world);
   if (friOn('friRu')) {
-    let url = null;
-    try { const r = await SIMX.releaseLink?.(); url = r?.url; FRI.texts = r?.texts?.length ? r.texts : r?.text ? [r.text] : []; } catch { /* канал недоступен */ }
-    links.push(url || FRI.ru);
+    let url = null, channelOk = false;
+    try { const r = await SIMX.releaseLink?.(); channelOk = !!r; url = r?.url; FRI.texts = r?.texts?.length ? r.texts : r?.text ? [r.text] : []; } catch { /* канал недоступен */ }
+    if (url) links.push(url); else if (!channelOk) links.push(FRI.ru); // канал открылся, а нового плейлиста нет — старый не берём
   }
   return [...links, ...friExtra()];
 }
@@ -450,6 +450,7 @@ const friDone = () => localStorage.friDone === friKey();
 // Список недели из канала: «1. Исполнитель — Название», в том числе позиции, которые не влезли в плейлист Spotify (там до 100 треков)
 function friParse(texts) {
   const now = mskToday();
+  const weekFrom = new Date(friDay()); weekFrom.setDate(weekFrom.getDate() - 6); // только текущая неделя
   const out = [], seen = new Set();
   for (const text of texts || []) {
     const head = String(text).match(/Релизы (\d\d)\.(\d\d)\.(\d{4})/);
@@ -463,6 +464,7 @@ function friParse(texts) {
       // у списка недели у каждой позиции своя дата выхода, у основного списка — дата пятницы
       const date = m[3] ? new Date(post.getFullYear(), Number(m[4]) - 1, Number(m[3])) : post;
       if (date > now) continue; // ещё не вышло: список выложили заранее
+      if (date < weekFrom) continue; // прошлые недели не качаем
       const key = (m[1] + m[2]).toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);
