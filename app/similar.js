@@ -428,6 +428,13 @@ async function friLinks(src) {
   try { const r = await SIMX.releaseLink?.(); url = r?.url; FRI.texts = r?.texts?.length ? r.texts : r?.text ? [r.text] : []; } catch { /* канал недоступен */ }
   return url ? [url] : [];
 }
+// Сегодняшняя дата по Москве (пятница начинается в 00:00 МСК, как у канала и бота), независимо от часового пояса телефона/ПК
+const mskToday = () => {
+  try {
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Moscow', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date()).map((x) => [x.type, x.value]));
+    return new Date(Number(p.year), Number(p.month) - 1, Number(p.day));
+  } catch { const d = new Date(); d.setHours(0, 0, 0, 0); return d; }
+};
 const friDay = () => { // дата последней пятницы по МСК (сегодня, если сегодня пятница)
   const d = mskToday();
   d.setDate(d.getDate() - ((d.getDay() + 2) % 7));
