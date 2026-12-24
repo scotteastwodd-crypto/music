@@ -125,7 +125,7 @@ function telegramScreen() {
   const pc = el('input', { type: 'checkbox', checked: localStorage.hasPc === '1' });
   pc.onchange = () => { localStorage.hasPc = pc.checked ? '1' : '0'; };
   const status = el('div', { className: 'sub', id: 'tg-status' });
-  const step = (n, text) => el('li', {}, el('b', { textContent: n + ' ' }), text);
+  const step = (n, text) => el('li', { textContent: text });
   const shared = tgShared() && !tgToken();
   if (shared) {
     fetch(tgSharedUrl('status')).then((r) => r.json()).then((j) => {
