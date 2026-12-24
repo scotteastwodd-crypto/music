@@ -39,6 +39,9 @@ try {
 const simSave = () => { try { localStorage.simItems = JSON.stringify({ time: SIM.time, items: SIM.items }); } catch { /* не влезло */ } };
 const simSaveBatches = () => { localStorage.simBatches = JSON.stringify(SIM.batches); };
 const simName = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/\(.*?\)|\[.*?\]/g, '').replace(/[^\p{L}\p{N}]+/gu, '');
+// Не песни: реакции, обзоры, разборы, подкасты, фристайлы, сборники. Мешают только если этого слова нет в названии искомого трека
+const simNotSong = /reaction|react\b|\bwtf\b|review|podcast|interview|shorts|full\s+album|nonstop|compilation|обзор|разбор|подкаст|реакци|фристайл|freestyle|интервью|выпуск|стрим|сборник|полный\s+альбом|топ\s*\d+|новинки|лучшие\s+песни|плейлист/i;
+const simBadChannel = /reaction|react|review|podcast|news|tv\b|радио|radio\s+record\s+mix|обзор|разбор|подкаст|реакци|новости|шоу|show|стрим|clips?\b|compil/i;
 const simJunk = /\b(live|remix|rmx|bootleg|cover|slowed|sped|speed|nightcore|karaoke|instrumental|reverb|8d|mashup|reaction|concert|tour|acoustic|unplugged|sessions?|festival|stadium|arena|performance|performs?|show|teaser|trailer|snippet|preview|interview|backstage|bass\s*boost\w*|lyrics?|tutorial)\b|концерт|ремикс|кавер|клип|минус|караоке|в\s+исполнении|ускорен|замедлен|лайв|живой|живое|живую|живьём|живьем|со\s+сцен|сцен[аыеу]|выступлен|акустик|фестиваль|стадион|олимпийск|арен[аеуы]|шоу|тур\b|тизер|трейлер|отрывок|фрагмент|превью|интервью|бэкстейдж|в\s+эфире|эфир/i;
 const simTime = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
 const simSleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -484,6 +487,9 @@ async function friFind(e) {
     // короткие названия сравниваем только целиком: иначе находится чужая старая песня
     const same = t === want || (want.length >= 6 && t.includes(want)) || (!web && t.length >= 6 && want.includes(t));
     if (!t || simJunk.test(r.title) || !same) return false;
+    if (simNotSong.test(r.title) && !simNotSong.test(e.title)) return false; // реакция, обзор, подкаст и т.п.
+    if (r.channel && simBadChannel.test(r.channel) && !simBadChannel.test(e.artist)) return false;
+    if (r.duration && (r.duration < 45 || r.duration > 540)) return false; // песня: от 45 секунд до 9 минут
     return !web || !who || simName(r.title).includes(who);
   };
   for (const web of [false, true]) {
