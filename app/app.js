@@ -1120,7 +1120,7 @@ function settingsScreen() {
     verifySection(section),
     section('Порядок и копия', el('div', { className: 'bar' }, pill('Найти дубликаты', findDuplicates), pill('Почистить названия', cleanAllNames), pill('Сохранить резервную копию', saveBackup)),
       el('div', { className: 'sub', textContent: 'Дубликаты — один и тот же трек, добавленный дважды. Чистка убирает из названий сайты, «official video» и подчёркивания. Резервная копия — вся музыка, плейлисты и лайки в файлах .zip: их можно хранить где угодно, а вернуть через «Добавить».' })),
-    telegramSection(section),
+    (tgShared() && !tgToken()) ? section('Музыка из Telegram', el('div', { className: 'bar' }, pill('Подключить Telegram', () => go({ name: 'telegram' }))), el('div', { className: 'sub', textContent: 'Пересылаешь музыку нашему боту в Telegram, и она сама появляется здесь. Нажми и следуй шагам.' })) : telegramSection(section),
     section('Сжатие новых треков', ...qualityControls(),
       el('div', { className: 'sub', textContent: before > now ? `Сжатие сэкономило ${size(before - now)}` : 'Новые треки сжимаются при добавлении' })),
     isAndroidApp() && section('Приложение', updateButton(), pill(`Проверить обновление (сейчас ${APP_VERSION})`, () => checkUpdate(true))),
