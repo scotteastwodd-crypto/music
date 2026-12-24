@@ -39,7 +39,7 @@ try {
 const simSave = () => { try { localStorage.simItems = JSON.stringify({ time: SIM.time, items: SIM.items }); } catch { /* не влезло */ } };
 const simSaveBatches = () => { localStorage.simBatches = JSON.stringify(SIM.batches); };
 const simName = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/\(.*?\)|\[.*?\]/g, '').replace(/[^\p{L}\p{N}]+/gu, '');
-const simJunk = /\b(live|remix|cover|karaoke|slowed|sped|nightcore|8d|reaction|mashup|instrumental|reverb|lyrics?|tutorial)\b|концерт|ремикс|кавер|караоке|ускорен|замедлен/i;
+const simJunk = /\b(live|remix|rmx|bootleg|cover|slowed|sped|speed|nightcore|karaoke|instrumental|reverb|8d|mashup|reaction|concert|tour|acoustic|unplugged|sessions?|festival|stadium|arena|performance|performs?|show|teaser|trailer|snippet|preview|interview|backstage|bass\s*boost\w*|lyrics?|tutorial)\b|концерт|ремикс|кавер|клип|минус|караоке|в\s+исполнении|ускорен|замедлен|лайв|живой|живое|живую|живьём|живьем|со\s+сцен|сцен[аыеу]|выступлен|акустик|фестиваль|стадион|олимпийск|арен[аеуы]|шоу|тур\b|тизер|трейлер|отрывок|фрагмент|превью|интервью|бэкстейдж|в\s+эфире|эфир/i;
 const simTime = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
 const simSleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const simHoursText = (sec) => { const m = Math.round(sec / 60); return m >= 60 ? `${Math.floor(m / 60)} ч ${m % 60} мин` : `${m} мин`; };
