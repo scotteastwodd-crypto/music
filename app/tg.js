@@ -108,7 +108,11 @@ async function tgFetchTracks(silent = false) {
     if (!seen) return silent || toast('В Telegram нет новой музыки: перешли треки своему боту');
     toast(`Telegram: добавлено ${added || files.length}` + (tooBig ? `, слишком больших (>20 МБ): ${tooBig}` : '') + (failed ? `, не скачалось: ${failed}` : ''));
   } catch (e) {
-    if (!silent) toast('Telegram: ' + e.message);
+    if (/Conflict/i.test(e.message) && tgShared()) {
+      // в старое поле вставили токен нашего общего бота: он уже подключён к серверу, поле не нужно
+      delete localStorage.tgToken;
+      toast('Токен не нужен: бот уже подключён. Открой «Музыка из Telegram» и нажми «Подключить Telegram»');
+    } else if (!silent) toast('Telegram: ' + e.message);
     else console.warn('Telegram:', e.message);
   } finally {
     tgBusy = false;
