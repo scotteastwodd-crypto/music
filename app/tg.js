@@ -31,12 +31,13 @@ function tgAudioOf(message) {
   return null;
 }
 
-async function tgFetchTracks() {
-  if (tgBusy) return toast('Уже забираю из Telegram');
-  if (!tgToken()) return toast('Сначала вставь токен бота');
+async function tgFetchTracks(silent = false) {
+  if (silent !== true) silent = false;
+  if (tgBusy) return silent || toast('Уже забираю из Telegram');
+  if (!tgToken()) return silent || toast('Сначала вставь токен бота');
   tgBusy = true;
   try {
-    await tgCall('getMe').catch((e) => { throw new Error('токен не подошёл: ' + e.message); });
+    if (!silent) await tgCall('getMe').catch((e) => { throw new Error('токен не подошёл: ' + e.message); });
     let added = 0, tooBig = 0, failed = 0, offset = 0, seen = 0;
     const files = [];
     for (let round = 0; round < 30; round++) { // до 3000 сообщений за раз
@@ -47,7 +48,7 @@ async function tgFetchTracks() {
         const audio = u.message && tgAudioOf(u.message);
         if (!audio) continue;
         seen++;
-        toast(`Telegram: скачиваю ${files.length + 1}…`);
+        toast(`Telegram: скачиваю ${files.length + 1}…`); // если что-то пришло, показываем даже при автозаборе
         try {
           const info = await tgCall('getFile', { file_id: audio.fileId });
           const res = await fetch(`${TG_API}/file/bot${tgToken()}/${info.file_path}`);
@@ -66,10 +67,11 @@ async function tgFetchTracks() {
     }
     // забранное подтверждаем, чтобы оно не пришло второй раз (offset уйдёт со следующим запросом)
     if (offset) await tgCall('getUpdates', { offset, limit: 1, timeout: 0 }).catch(() => {});
-    if (!seen) return toast('В Telegram нет новой музыки: перешли треки своему боту');
+    if (!seen) return silent || toast('В Telegram нет новой музыки: перешли треки своему боту');
     toast(`Telegram: добавлено ${added || files.length}` + (tooBig ? `, слишком больших (>20 МБ): ${tooBig}` : '') + (failed ? `, не скачалось: ${failed}` : ''));
   } catch (e) {
-    toast('Telegram: ' + e.message);
+    if (!silent) toast('Telegram: ' + e.message);
+    else console.warn('Telegram:', e.message);
   } finally {
     tgBusy = false;
   }
@@ -101,3 +103,13 @@ function telegramSection(section) {
 }
 
 const isIOSDevice = () => document.documentElement.classList.contains('ios') || /iPhone|iPad|iPod/.test(navigator.userAgent);
+
+// Само: при открытии приложения и когда возвращаешься в него (если токен уже введён)
+let tgLast = 0;
+function tgAuto() {
+  if (!tgToken() || document.hidden || !navigator.onLine || !db || Date.now() - tgLast < 60000) return;
+  tgLast = Date.now();
+  tgFetchTracks(true);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(tgAuto, 1500); });
+setTimeout(tgAuto, 6000);
