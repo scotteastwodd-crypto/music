@@ -1134,7 +1134,7 @@ function searchScreen() {
   const fill = () => results.replaceChildren(...searchResults(input, fill).filter(Boolean));
   input.oninput = () => { query = input.value; fill(); };
   fill();
-  return [el('header', { className: 'top' }, el('h1', { textContent: 'Поиск' })), input, results];
+  return [el('header', { className: 'top' }, el('h1', { textContent: 'Поиск' })), input, results, typeof webSearchBlock === 'function' && webSearchBlock(() => input.value)];
 }
 
 function playlistScreen(ids) {

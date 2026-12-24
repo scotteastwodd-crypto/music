@@ -199,6 +199,7 @@ function telegramScreen() {
     .map((t) => el('li', { textContent: t }));
   return [
     el('header', { className: 'top' }, iconButton('back', 'Назад', () => go({ name: 'home' })), el('h1', { textContent: 'Музыка из Telegram' })),
+    shared && section('Новые треки любимых артистов', el('div', { className: 'sub', textContent: 'Бот напишет в Telegram, когда у артистов из твоей библиотеки (до 10) выйдет новый трек.' }), el('div', { className: 'bar' }, pill('Подписать на моих артистов', followLibraryArtists))),
     shared ? sharedBlock : section('Как перенести', el('ol', { className: 'tg-steps' }, ...ownSteps)),
     shared ? false : telegramSection(section),
     isIOSDevice() && section('Чтобы музыка не пропала', el('div', { className: 'sub', textContent: 'На айфоне открой сайт в Safari, нажми «Поделиться» → «На экран «Домой»» и пользуйся приложением оттуда. И включи синхронизацию с Google Диском в настройках: Safari может стереть данные сайта, если его долго не открывать, а с Диска всё вернётся.' })),
@@ -215,6 +216,50 @@ function telegramSection(section) {
 }
 
 const isIOSDevice = () => document.documentElement.classList.contains('ios') || /iPhone|iPad|iPod/.test(navigator.userAgent);
+
+// Поиск в интернете прямо из плеера: ищет бот, выбранная песня приходит в плеер сама
+function webSearchBlock(getQuery) {
+  const box = el('div', { className: 'dl-card web-search' });
+  const out = el('div');
+  const status = el('div', { className: 'sub', textContent: 'Нет в твоей библиотеке? Найду в интернете (SoundCloud и другие открытые источники) и добавлю.' });
+  const run = async () => {
+    const q = getQuery().trim();
+    if (q.length < 2) return toast('Сначала введи, что искать');
+    if (!tgShared() || !localStorage.tgPair) { toast('Сначала подключи Telegram (Настройки → Музыка из Telegram)'); return; }
+    status.textContent = 'Ищу…'; out.replaceChildren();
+    try {
+      const r = await (await fetch(tgSharedUrl('search', '&q=' + encodeURIComponent(q)))).json();
+      if (r.error) throw new Error(r.error);
+      if (!r.paired) { status.textContent = 'Telegram не подключён: Настройки → Музыка из Telegram.'; return; }
+      if (!r.items.length) { status.textContent = 'Ничего не нашёл. Попробуй написать иначе или проверь написание.'; return; }
+      status.textContent = 'Нажми «Добавить»: песня придёт в плеер за несколько секунд.';
+      out.replaceChildren(...r.items.map((x) => el('div', { className: 'diag-row web-row' },
+        el('b', { textContent: x.artist + ' — ' + x.title }),
+        el('div', { className: 'sub', textContent: Math.floor(x.dur / 60) + ':' + String(x.dur % 60).padStart(2, '0') }),
+        el('div', { className: 'bar' }, pill('Добавить', async (e) => {
+          e.currentTarget.textContent = 'Скачиваю…';
+          try { await fetch(tgSharedUrl('send', '&id=' + x.id), { method: 'POST' }); toast('Скачиваю: ' + x.title); setTimeout(() => tgFetchTracks(true), 6000); setTimeout(() => tgFetchTracks(true), 15000); } catch { toast('Не получилось, попробуй ещё раз'); }
+        })))));
+    } catch (e) { status.textContent = 'Не получилось найти: ' + e.message; }
+  };
+  box.append(el('h3', { textContent: 'Найти в интернете' }), status, el('div', { className: 'bar' }, pill('Искать', run)), out);
+  return box;
+}
+
+// Подписать бота на любимых артистов из библиотеки (до 10): он напишет, когда выйдет новый трек
+async function followLibraryArtists() {
+  if (!tgShared() || !localStorage.tgPair) return toast('Сначала подключи Telegram');
+  const count = new Map();
+  for (const tr of tracks) { const n = String(tr.artist || '').split(/\s*(?:,|&|feat\.?|ft\.?)\s*/i)[0].trim(); if (n && n.length > 1 && !/неизвест|unknown/i.test(n)) count.set(n, (count.get(n) || 0) + (tr.plays || 0) + 1); }
+  const names = [...count.entries()].sort((a, b) => b[1] - a[1]).slice(0, 20).map((x) => x[0]);
+  if (!names.length) return toast('В библиотеке нет артистов');
+  toast('Подписываю…');
+  try {
+    const r = await (await fetch(tgSharedUrl('follow-many'), { method: 'POST', body: JSON.stringify({ names }) })).json();
+    if (r.error) throw new Error(r.error);
+    toast(r.added.length ? 'Подписал на: ' + r.added.join(', ') : 'Новых артистов для подписки не нашлось (уже подписан или их нет на SoundCloud)');
+  } catch (e) { toast('Не получилось: ' + e.message); }
+}
 
 // Само: при открытии приложения и когда возвращаешься в него (если токен уже введён)
 let tgLast = 0;
