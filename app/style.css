@@ -624,3 +624,4 @@ html:not([data-theme="classic"]) .sim-card { background: #0000005c; backdrop-fil
 .fri-banner > * { padding-left: 0; padding-right: 0; margin: 0; }
 .fri-banner .dl-bar { margin-top: 8px; }
 .dl-card .sub, .dl-card .title, .fri-banner .sub { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.35; }
+#dialog-title { white-space: pre-line; }

@@ -597,6 +597,38 @@ function friBanner() {
       pill('Не сейчас', () => { localStorage.friHide = friKey(); render(); })));
 }
 
+// Исправление: убрать из плейлиста недели «не песни» (реакции, обзоры, подкасты, слишком длинные/короткие) и докачать всё, чего нет
+async function friFix() {
+  if (!FRI.ok) return toast('Новинки качает программа для Windows');
+  if (FRI.busy || DL.running || SIM.downloading) return toast('Загрузчик занят: дождись окончания текущей загрузки');
+  FRI.busy = true; FRI.note = 'Читаю список канала…'; render();
+  try {
+    FRI.stop = false;
+    await friLinks('tg');
+    if (!FRI.texts.length) { FRI.note = ''; return toast('В канале пока нет свежего списка новинок'); }
+    const name = friName();
+    const p = playlists.find((x) => x.name === name && !isReader(x)) || await dlNewPlaylist(name);
+    friRegister();
+    const wanted = friParse(FRI.texts).map((e) => simTitle(e.title));
+    const bad = p.tracks.map((id) => byId(id)).filter((t) => t && (
+      ((simNotSong.test(t.title + ' ' + (t.artist || '')) || simBadChannel.test(t.artist || '')) && !wanted.some((w) => w.length >= 4 && simTitle(t.title).includes(w) && !simNotSong.test(w)))
+      || (t.duration && (t.duration < 45 || t.duration > 540))));
+    if (bad.length) {
+      const list = bad.slice(0, 8).map((t) => '• ' + t.title).join('\n') + (bad.length > 8 ? '\n… и ещё ' + (bad.length - 8) : '');
+      if (!await ask('Заменить неправильные треки в «' + name + '» (' + bad.length + ')?\n' + list, '', false)) { FRI.note = ''; return; }
+      for (const t of bad) { try { await removeTrack(t.id); } catch { /* уже удалён */ } }
+    }
+    FRI.note = 'Ищу недостающее…'; friPaint();
+    const r = await friExtras(p);
+    FRI.note = 'Заменено: ' + bad.length + ', докачано: ' + r.done + (r.notFound ? ', не нашлось свежих версий: ' + r.notFound : '');
+    toast(FRI.note);
+    if (r.done || bad.length) localStorage.friDone = friKey();
+  } finally {
+    FRI.busy = false;
+    render();
+  }
+}
+
 // Плейлисты «Новинки <дата>» попадают в «Скачанные подборки»: оттуда их можно удалить, оставив треки с сердечком
 function friRegister() {
   let changed = false;
@@ -627,6 +659,8 @@ function friCard() {
     el('div', { className: 'hint', textContent: 'Официальный «New Music Friday» и русский плейлист новинок Spotify, до ~200 треков.' }),
     el('button', { className: 'primary dl-go', textContent: 'Из Telegram (release_list)', disabled: busy, onclick: () => friDownload('tg') }),
     el('div', { className: 'hint', textContent: 'Свежий список недели из канала: рэп и русская музыка, треки ищутся на YouTube. Берётся только текущая неделя.' }),
+    el('button', { className: 'pill dl-go', textContent: 'Докачать недостающее и заменить неправильные', disabled: busy, onclick: friFix }),
+    el('div', { className: 'hint', textContent: 'Сверяет плейлист недели со списком канала: убирает реакции, обзоры и подкасты, докачивает то, чего ещё нет.' }),
     links,
     el('div', { id: 'fri-status', className: 'sub dl-status', textContent: FRI.note }),
     (FRI.busy || DL.running) && el('div', { className: 'dl-progress' }, el('div', { id: 'dl-fill', className: 'dl-fill busy' })),
