@@ -42,6 +42,12 @@ function tgCode() {
 }
 const tgSharedUrl = (path, extra = '') => `${CONFIG.tgApi.replace(/\/$/, '')}/${path}?s=${tgCode()}${extra}`;
 
+// iPhone/iPad: сайт открыт во вкладке Safari, а не с экрана «Домой»
+function iosHomeHint() {
+  return /iPhone|iPad|iPod/.test(navigator.userAgent) && !navigator.standalone && !matchMedia('(display-mode: standalone)').matches;
+}
+if (iosHomeHint() && !localStorage.iosHint) setTimeout(() => { localStorage.iosHint = '1'; toast('Чтобы музыка не стёрлась: «Поделиться» → «На экран «Домой»», и открывай плеер оттуда'); }, 6000);
+
 // Куда класть пришедшую из Telegram музыку: спросить, только в общий список или сразу в выбранный плейлист
 async function tgAddFiles(files) {
   const dest = localStorage.tgDest || 'ask';
@@ -178,6 +184,7 @@ function telegramScreen() {
       el('div', { className: 'sub', textContent: `Открой Telegram, найди бота @${CONFIG.tgBot}, нажми «Старт» и отправь ему это сообщение целиком:` }),
       el('div', { className: 'bar' }, el('code', { className: 'tg-cmd', textContent: `/start ${tgCode()}` }),
         pill('Скопировать', async () => { try { await navigator.clipboard.writeText(`/start ${tgCode()}`); toast('Скопировано, вставь в чат с ботом'); } catch { toast('Выдели и скопируй текст вручную'); } }))),
+    iosHomeHint() && el('div', { className: 'sub', style: 'color:#f4a;margin:8px 0', textContent: 'Ты открыл плеер в Safari. Нажми «Поделиться» → «На экран «Домой»» и открывай оттуда: иначе Safari может стереть твою музыку, если сайт долго не открывать.' }),
     el('label', { className: 'dl-pick-dest' }, el('span', { textContent: 'Куда класть пришедшую музыку:' }), destSelect),
     status,
     el('div', { className: 'sub', textContent: 'Музыка добавляется сама, пока открыт этот экран (проверяю раз в 20 секунд, 5 минут). Кнопка ниже нужна, только если хочешь проверить прямо сейчас.' }),
