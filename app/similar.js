@@ -420,23 +420,14 @@ const FRI = { ok: false, busy: false, texts: [], note: '', stop: false,
   ru: 'https://open.spotify.com/playlist/2juLz00d6TwbU9HGWMyhuO' };
 const friOn = (k) => localStorage[k] !== '0';
 // Русские: свежий плейлист Spotify из Telegram-канала release_list (еженедельные релизы, много рэпа); не открылся канал — запасной плейлист
-async function friLinks() {
-  const links = [];
-  if (friOn('friWorld')) links.push(FRI.world);
-  if (friOn('friRu')) {
-    let url = null, channelOk = false;
-    try { const r = await SIMX.releaseLink?.(); channelOk = !!r; url = r?.url; FRI.texts = r?.texts?.length ? r.texts : r?.text ? [r.text] : []; } catch { /* канал недоступен */ }
-    if (url) links.push(url); else if (!channelOk) links.push(FRI.ru); // канал открылся, а нового плейлиста нет — старый не берём
-  }
-  return [...links, ...friExtra()];
+async function friLinks(src) {
+  if (src === 'spotify') { FRI.texts = []; return [FRI.world, FRI.ru, ...friExtra()]; }
+  // Telegram: свежий плейлист канала (если выложен вместе со списком) и сам текстовый список недели
+  let url = null;
+  FRI.texts = [];
+  try { const r = await SIMX.releaseLink?.(); url = r?.url; FRI.texts = r?.texts?.length ? r.texts : r?.text ? [r.text] : []; } catch { /* канал недоступен */ }
+  return url ? [url] : [];
 }
-// Сегодняшняя дата по Москве (пятница начинается в 00:00 МСК, как у канала и бота), независимо от часового пояса телефона/ПК
-const mskToday = () => {
-  try {
-    const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Moscow', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date()).map((x) => [x.type, x.value]));
-    return new Date(Number(p.year), Number(p.month) - 1, Number(p.day));
-  } catch { const d = new Date(); d.setHours(0, 0, 0, 0); return d; }
-};
 const friDay = () => { // дата последней пятницы по МСК (сегодня, если сегодня пятница)
   const d = mskToday();
   d.setDate(d.getDate() - ((d.getDay() + 2) % 7));
@@ -546,12 +537,14 @@ async function friExtras(p) {
   return { done, notFound };
 }
 
-async function friDownload() {
+async function friDownload(src) {
+  src = src === 'tg' ? 'tg' : 'spotify';
   if (!FRI.ok) return toast('Новинки качает программа для Windows');
   if (DL.running || SIM.downloading) return toast('Загрузчик занят: дождись окончания текущей загрузки');
-  const links = await friLinks();
-  const textOnly = !links.length && friOn('friRu') && FRI.texts.length > 0; // у свежего списка канала ещё нет плейлиста Spotify: качаем по тексту списка
-  if (!links.length && !textOnly) return toast(friOn('friRu') && !FRI.texts.length ? 'В канале пока нет свежего списка новинок' : 'Выбери хотя бы один источник новинок');
+  FRI.note = src === 'tg' ? 'Читаю Telegram-канал…' : '';
+  friPaint();
+  const links = await friLinks(src);
+  if (src === 'tg' && !links.length && !FRI.texts.length) { FRI.note = ''; friPaint(); return toast('В канале пока нет свежего списка новинок'); }
   const name = friName();
   const p = playlists.find((x) => x.name === name && !isReader(x)) || await dlNewPlaylist(name);
   friRegister();
@@ -567,7 +560,7 @@ async function friDownload() {
       while (DL.running || DL.polling) await simSleep(700);
       total = DL.done;
     }
-    if (friOn('friRu') && FRI.texts.length && !FRI.stop) {
+    if (src === 'tg' && FRI.texts.length && !FRI.stop) {
       const r = await friExtras(p);
       total += r.done;
       FRI.note = r.done || r.notFound ? `Из списка канала докачано: ${r.done}${r.notFound ? `, не нашлось свежих версий на YouTube: ${r.notFound}` : ''}` : '';
@@ -587,7 +580,7 @@ function friBanner() {
     el('div', { className: 'title', textContent: 'Новинки пятницы' }),
     el('div', { className: 'sub', textContent: 'Вышли новые треки недели. Скачать их в отдельный плейлист?' }),
     el('div', { className: 'bar dl-bar' },
-      el('button', { className: 'primary', textContent: FRI.busy ? 'Скачиваю…' : 'Скачать новинки', disabled: FRI.busy, onclick: () => { go({ name: 'similar' }); friDownload(); } }),
+      el('button', { className: 'primary', textContent: FRI.busy ? 'Скачиваю…' : 'Выбрать новинки', disabled: FRI.busy, onclick: () => go({ name: 'similar' }) }),
       pill('Не сейчас', () => { localStorage.friHide = friKey(); render(); })));
 }
 
@@ -611,16 +604,18 @@ function friSwitch(key, text) {
 function friCard() {
   if (!FRI.ok) return null;
   const links = el('textarea', { className: 'dl-input', rows: 2, value: localStorage.friLinks || '', disabled: FRI.busy,
-    placeholder: 'Другие плейлисты новинок Spotify (необязательно): вставь ссылки через пробел' });
+    placeholder: 'Свои плейлисты новинок Spotify (необязательно, качаются кнопкой Spotify): ссылки через пробел' });
   links.oninput = () => { localStorage.friLinks = links.value; };
+  const busy = FRI.busy || DL.running || SIM.downloading;
   return el('section', { className: 'dl-card' },
     el('h3', { textContent: 'Новинки пятницы' }),
-    el('div', { className: 'hint', textContent: 'Новинки недели из открытых плейлистов Spotify. Всё скачивается в один плейлист «' + friName() + '». По пятницам, субботам и воскресеньям на главной появится напоминание.' }),
-    friSwitch('friWorld', 'Мировые и американские (официальный Spotify «New Music Friday», до ~100 треков)'),
-    friSwitch('friRu', 'Русские и рэп: еженедельные релизы из Telegram-канала release_list (его плейлист Spotify, до 100 треков)'),
+    el('div', { className: 'hint', textContent: 'Выбери, какие новинки скачать. Всё попадёт в один плейлист «' + friName() + '». По пятницам, субботам и воскресеньям на главной появится напоминание.' }),
+    el('button', { className: 'primary dl-go', textContent: FRI.busy ? 'Скачиваю новинки…' : 'Мировые и российские (Spotify)', disabled: busy, onclick: () => friDownload('spotify') }),
+    el('div', { className: 'hint', textContent: 'Официальный «New Music Friday» и русский плейлист новинок Spotify, до ~200 треков.' }),
+    el('button', { className: 'primary dl-go', textContent: 'Из Telegram (release_list)', disabled: busy, onclick: () => friDownload('tg') }),
+    el('div', { className: 'hint', textContent: 'Свежий список недели из канала: рэп и русская музыка, треки ищутся на YouTube. Берётся только текущая неделя.' }),
     links,
     el('div', { id: 'fri-status', className: 'sub dl-status', textContent: FRI.note }),
-    el('button', { className: 'primary dl-go', textContent: FRI.busy ? 'Скачиваю новинки…' : friDone() ? 'Скачать новинки ещё раз' : 'Скачать новинки недели', disabled: FRI.busy || DL.running || SIM.downloading, onclick: friDownload }),
     (FRI.busy || DL.running) && el('div', { className: 'dl-progress' }, el('div', { id: 'dl-fill', className: 'dl-fill busy' })),
     (FRI.busy || DL.running) && el('div', { id: 'dl-status', className: 'sub dl-status', textContent: dlStatusText() }));
 }
