@@ -132,6 +132,15 @@ function telegramScreen() {
       status.textContent = j.paired ? (j.pending ? `Telegram подключён. Ждут в боте: ${j.pending}. Открой этот экран ещё раз или перезапусти приложение, и они добавятся.` : 'Telegram подключён. Просто пересылай музыку боту.') : 'Пока не подключено: нажми кнопку выше.';
     }).catch(() => { status.textContent = 'Нет связи с ботом: проверь интернет.'; });
   }
+  if (shared) {
+    clearInterval(window.tgTimer);
+    let ticks = 0; // не дольше 5 минут: у бесплатного сервера есть суточный лимит обращений
+    window.tgTimer = setInterval(() => {
+      if (view.name !== 'telegram' || ++ticks > 15) return clearInterval(window.tgTimer);
+      tgFetchTracks(true);
+      fetch(tgSharedUrl('status')).then((r) => r.json()).then((j) => { const box = document.getElementById('tg-status'); if (box) box.textContent = j.paired ? (j.pending ? `Telegram подключён. Ждут в боте: ${j.pending}, забираю…` : 'Telegram подключён. Просто пересылай музыку боту.') : 'Пока не подключено: нажми кнопку выше.'; }).catch(() => {});
+    }, 20000);
+  }
   const sharedBlock = section('Как перенести музыку из Telegram (2 минуты, один раз)',
     el('ol', { className: 'tg-steps' },
       step('1.', 'Нажми большую кнопку ниже «Подключить Telegram». Откроется Telegram и наш бот.'),
@@ -139,9 +148,15 @@ function telegramScreen() {
       step('3.', 'Зайди в любой чат, где есть музыка. Нажми пальцем на трек и подержи, потом выбери остальные треки.'),
       step('4.', 'Внизу нажми «Переслать» (стрелка), найди в списке нашего бота и выбери его. Треки уйдут боту.'),
       step('5.', 'Вернись в это приложение. Музыка добавится сама (если нет, закрой и открой приложение).')),
-    el('a', { className: 'primary dl-go tg-connect', href: `https://t.me/${CONFIG.tgBot}?start=${tgCode()}`, target: '_blank', rel: 'noopener', textContent: 'Подключить Telegram' }),
-    el('div', { className: 'bar' }, pill('Забрать из Telegram сейчас', () => tgFetchTracks())),
+    el('a', { className: 'primary dl-go tg-connect', href: `https://t.me/${CONFIG.tgBot}?start=${tgCode()}`, target: '_blank', rel: 'noopener', textContent: 'Подключить Telegram',
+      onclick: (e) => { if (window.desktop) { e.preventDefault(); window.open(`https://t.me/${CONFIG.tgBot}?start=${tgCode()}`, '_blank'); } } }),
+    el('details', { className: 'dl-keys' }, el('summary', { textContent: 'Telegram не открылся? Подключи вручную' }),
+      el('div', { className: 'sub', textContent: `Открой Telegram, найди бота @${CONFIG.tgBot}, нажми «Старт» и отправь ему это сообщение целиком:` }),
+      el('div', { className: 'bar' }, el('code', { className: 'tg-cmd', textContent: `/start ${tgCode()}` }),
+        pill('Скопировать', async () => { try { await navigator.clipboard.writeText(`/start ${tgCode()}`); toast('Скопировано, вставь в чат с ботом'); } catch { toast('Выдели и скопируй текст вручную'); } }))),
     status,
+    el('div', { className: 'sub', textContent: 'Музыка добавляется сама, пока открыт этот экран (проверяю раз в 20 секунд, 5 минут). Кнопка ниже нужна, только если хочешь проверить прямо сейчас.' }),
+    el('div', { className: 'bar' }, pill('Проверить, пришла ли музыка', () => tgFetchTracks())),
     el('div', { className: 'sub', textContent: 'Бот берёт файлы до 20 МБ. Чужие чаты бот не читает, он видит только то, что ты ему переслал.' }));
   const ownSteps = ['В Telegram найди @BotFather и отправь ему /newbot.', 'Придумай боту любое имя. BotFather пришлёт длинный токен: скопируй его.', 'Вставь токен ниже (один раз).',
     'В чате с музыкой выдели много треков, нажми «Переслать» и выбери своего бота.', 'Вернись сюда и открой приложение заново или нажми «Забрать из Telegram».']
@@ -149,9 +164,9 @@ function telegramScreen() {
   return [
     el('header', { className: 'top' }, iconButton('back', 'Назад', () => go({ name: 'home' })), el('h1', { textContent: 'Музыка из Telegram' })),
     shared ? sharedBlock : section('Как перенести', el('ol', { className: 'tg-steps' }, ...ownSteps)),
-    shared ? el('details', { className: 'dl-keys' }, el('summary', { textContent: 'У меня свой бот (для опытных)' }), telegramSection(section)) : telegramSection(section),
+    shared ? false : telegramSection(section),
     isIOSDevice() && section('Чтобы музыка не пропала', el('div', { className: 'sub', textContent: 'На айфоне открой сайт в Safari, нажми «Поделиться» → «На экран «Домой»» и пользуйся приложением оттуда. И включи синхронизацию с Google Диском в настройках: Safari может стереть данные сайта, если его долго не открывать, а с Диска всё вернётся.' })),
-    section('', el('label', { className: 'switch' }, pc, el('span', { textContent: 'У меня есть ПК с этим плеером (покажет «Скачать через ПК» на главной)' }))),
+    shared ? false : section('', el('label', { className: 'switch' }, pc, el('span', { textContent: 'У меня есть ПК с этим плеером (покажет «Скачать через ПК» на главной)' }))),
   ];
 }
 
