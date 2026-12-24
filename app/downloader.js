@@ -406,10 +406,11 @@ function dlPaintPickBar() {
   bar.replaceChildren();
   bar.hidden = !DLS.pick.size && !DL.running;
   if (DLS.pick.size) {
-    const go = el('button', { className: 'primary dl-go', textContent: `Скачать выбранные (${DLS.pick.size})`, disabled: DL.running });
+    const go = el('button', { className: 'primary dl-go', textContent: DLX ? `Скачать выбранные (${DLS.pick.size})` : `Отправить на ПК (${DLS.pick.size})`, disabled: DL.running });
     go.onclick = () => {
       const urls = [...DLS.pick.values()].map((t) => (t.ytOnly ? `https://www.youtube.com/watch?v=${t.yid}` : dlPickUrl(t))).join(' ');
       DLS.pick.clear();
+      if (!DLX) { remoteSend(urls, DL.dest); dlPaintRes(); return; }
       dlStart(urls);
     };
     bar.append(el('label', { className: 'dl-pick-dest' }, el('span', { textContent: 'Куда добавить:' }), dlDestination(true)), go,
@@ -432,6 +433,8 @@ function dlSearchSection() {
 // На телефоне кнопок в нижней панели и так много: вход в загрузчик и подборки лежит на главной
 let DL_READY = false;
 function dlHomeLinks() {
+  // там, где загрузчика нет (айфон, сайт): заявка на скачивание ПК через Диск
+  if (!DLX && (CONFIG.clientId || window.desktop) && !window.desktop) return el('div', { className: 'bar dl-bar' }, pill('Скачать через ПК', () => go({ name: 'remote' })));
   if (!DL_PHONE || !DL_READY) return null;
   return el('div', { className: 'bar dl-bar' }, pill('Загрузчик', () => go({ name: 'downloader' })), pill('Подборки и новинки', () => go({ name: 'similar' })));
 }

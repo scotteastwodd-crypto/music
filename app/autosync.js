@@ -29,6 +29,7 @@ async function syncQuietly() {
       if (autoDownload()) await downloadMissing(wanted());
     }
     await downloadShared(); // треки друзей в общих плейлистах качаются всегда
+    dlServeRequests(); // ПК: заявки на скачивание с телефона и сайта
   } catch (e) {
     autoDirty = true; // попробуем в следующий раз
     console.warn('Автосинхронизация не прошла:', e.message);

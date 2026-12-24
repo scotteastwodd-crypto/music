@@ -1119,6 +1119,7 @@ function settingsScreen() {
     window.desktop?.media && section('Миниплеер', overlayControls()),
     section('Порядок и копия', el('div', { className: 'bar' }, pill('Найти дубликаты', findDuplicates), pill('Почистить названия', cleanAllNames), pill('Сохранить резервную копию', saveBackup)),
       el('div', { className: 'sub', textContent: 'Дубликаты — один и тот же трек, добавленный дважды. Чистка убирает из названий сайты, «official video» и подчёркивания. Резервная копия — вся музыка, плейлисты и лайки в файлах .zip: их можно хранить где угодно, а вернуть через «Добавить».' })),
+    telegramSection(section),
     section('Сжатие новых треков', ...qualityControls(),
       el('div', { className: 'sub', textContent: before > now ? `Сжатие сэкономило ${size(before - now)}` : 'Новые треки сжимаются при добавлении' })),
     isAndroidApp() && section('Приложение', updateButton(), pill(`Проверить обновление (сейчас ${APP_VERSION})`, () => checkUpdate(true))),
@@ -1201,7 +1202,7 @@ function render() {
     parts = [el('header', { className: 'top' }, el('h1', { textContent: 'Отметь треки' })),
       ids.length ? trackList(ids) : empty('Все загруженные треки уже в этом плейлисте'), selectionBar()];
   } else {
-    const screens = { queue: queueScreen, home: homeScreen, library: libraryScreen, settings: settingsScreen, downloader: downloaderScreen, similar: similarScreen, search: searchScreen, top: statsScreen, recent: statsScreen, fresh: statsScreen, forgotten: statsScreen };
+    const screens = { queue: queueScreen, home: homeScreen, library: libraryScreen, settings: settingsScreen, downloader: downloaderScreen, remote: remoteScreen, similar: similarScreen, search: searchScreen, top: statsScreen, recent: statsScreen, fresh: statsScreen, forgotten: statsScreen };
     parts = (screens[view.name] || playlistScreen)(ids);
   }
   const typing = document.activeElement?.matches?.('#main input.search') ? document.activeElement : null;
