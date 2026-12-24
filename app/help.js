@@ -90,3 +90,69 @@ function diagScreen() {
     el('div', { className: 'bar' }, pill('Проверить снова', () => { list.replaceChildren(el('div', { className: 'sub', textContent: 'Проверяю…' })); draw(); })),
   ];
 }
+
+// ---------- Резерв настроек и плейлистов одним файлом (без музыки) ----------
+const SECRET_KEYS = /token|secret|tgPair|spId|spSecret|dlJob|googleToken|iosHint/i;
+async function saveSettingsBackup() {
+  const settings = {};
+  for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (!SECRET_KEYS.test(k)) settings[k] = localStorage.getItem(k); }
+  const data = {
+    app: 'MyMusic', kind: 'settings', version: APP_VERSION, date: new Date().toISOString(),
+    playlists: playlists.map((p) => ({ id: p.id, name: p.name, tracks: p.tracks, created: p.created, pinned: p.pinned })),
+    liked: tracks.filter((t) => t.liked).map((t) => t.id),
+    names: Object.fromEntries(tracks.map((t) => [t.id, `${t.artist} — ${t.title}`])),
+    settings,
+  };
+  const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+  await deliverFile(blob, `MyMusic настройки ${new Date().toISOString().slice(0, 10)}.json`, true);
+  toast('Готово: настройки, плейлисты и лайки сохранены в файл (музыки в нём нет)');
+}
+function restoreSettingsBackup() {
+  const input = el('input', { type: 'file', accept: '.json,application/json' });
+  input.onchange = async () => {
+    try {
+      const data = JSON.parse(await input.files[0].text());
+      if (data.kind !== 'settings') return toast('Это не файл настроек MyMusic');
+      for (const [k, v] of Object.entries(data.settings || {})) if (!SECRET_KEYS.test(k)) localStorage.setItem(k, v);
+      let addedLists = 0, liked = 0;
+      for (const sp of data.playlists || []) {
+        let p = playlists.find((x) => x.id === sp.id);
+        if (!p) { p = { id: sp.id, name: sp.name, tracks: [], created: sp.created || Date.now(), ...(sp.pinned && { pinned: true }) }; playlists.push(p); addedLists++; }
+        const fresh = (sp.tracks || []).filter((id) => !p.tracks.includes(id));
+        if (fresh.length) { p.tracks.push(...fresh); }
+        await savePlaylist(p);
+      }
+      for (const id of data.liked || []) { const t = byId(id); if (t && !t.liked) { t.liked = true; await saveTrack(t); liked++; } }
+      render();
+      toast(`Вернул: плейлистов ${addedLists}, лайков ${liked}. Настройки применятся после перезапуска`);
+    } catch (e) { toast('Не получилось прочитать файл настроек'); console.warn(e); }
+  };
+  input.click();
+}
+
+// ---------- «Что нового» ----------
+const CHANGELOG = {
+  '1.55': ['Бот: новинки по жанрам (/new), подписки на артистов (/follow), выбор mp3 или m4a (/format)', 'Резервная копия настроек и плейлистов одним небольшим файлом', 'Этот экран «Что нового» после обновления'],
+  '1.54': ['Если что-то сломалось, приложение объяснит что и подскажет, как исправить', 'Новый раздел «Диагностика» в настройках'],
+  '1.53': ['Подсказка для iPhone про экран «Домой»', 'Бот: один чат Telegram можно подключить к нескольким устройствам'],
+  '1.52': ['Выбор плейлиста заранее для музыки из Telegram', 'Ручное подключение Telegram, если кнопка не открылась'],
+};
+function showWhatsNew(force) {
+  const items = CHANGELOG[APP_VERSION];
+  if (!items) return;
+  const dialog = el('dialog', { className: 'where' });
+  dialog.append(el('p', { textContent: `Что нового в версии ${APP_VERSION}` }),
+    el('ul', { className: 'tg-steps' }, ...items.map((t) => el('li', { textContent: t }))),
+    el('div', { className: 'options' }, el('button', { className: 'option accent', textContent: 'Понятно', onclick: () => dialog.close() })));
+  dialog.onclose = () => setTimeout(() => dialog.remove(), 300);
+  document.body.append(dialog); dialog.showModal();
+}
+setTimeout(() => {
+  try {
+    if (localStorage.seenVersion !== APP_VERSION) {
+      const fresh = !localStorage.seenVersion && !tracks.length; // первая установка: без окна
+      localStorage.seenVersion = APP_VERSION;
+      if (!fresh) showWhatsNew();
+    }
+  } catch { /* не критично */ }
+}, 4000);

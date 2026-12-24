@@ -1118,7 +1118,7 @@ function settingsScreen() {
     section('Обложки', coverControls()),
     window.desktop?.media && section('Миниплеер', overlayControls()),
     verifySection(section),
-    section('Порядок и копия', el('div', { className: 'bar' }, pill('Найти дубликаты', findDuplicates), pill('Почистить названия', cleanAllNames), pill('Сохранить резервную копию', saveBackup)),
+    section('Порядок и копия', el('div', { className: 'bar' }, pill('Найти дубликаты', findDuplicates), pill('Почистить названия', cleanAllNames), pill('Сохранить резервную копию', saveBackup), pill('Только настройки и плейлисты', saveSettingsBackup), pill('Вернуть настройки из файла', restoreSettingsBackup), pill('Что нового', () => showWhatsNew(true))),
       el('div', { className: 'sub', textContent: 'Дубликаты — один и тот же трек, добавленный дважды. Чистка убирает из названий сайты, «official video» и подчёркивания. Резервная копия — вся музыка, плейлисты и лайки в файлах .zip: их можно хранить где угодно, а вернуть через «Добавить».' })),
     (tgShared() && !tgToken()) ? section('Музыка из Telegram', el('div', { className: 'bar' }, pill('Подключить Telegram', () => go({ name: 'telegram' }))), el('div', { className: 'sub', textContent: 'Пересылаешь музыку нашему боту в Telegram, и она сама появляется здесь. Нажми и следуй шагам.' })) : telegramSection(section),
     section('Если что-то не работает', el('div', { className: 'bar' }, pill('Диагностика', () => go({ name: 'diag' }))), el('div', { className: 'sub', textContent: 'Проверит интернет, бота, вход в Google и память, скажет, что сломалось, и подскажет, как исправить.' })),
