@@ -171,11 +171,12 @@ async function dlLoop() {
   }
 }
 
-async function dlStart() {
+async function dlStart(override) {
   if (DL.running) return;
-  if (!DL.url.trim()) return toast('Сначала вставь ссылку');
+  const link = override || DL.url;
+  if (!link.trim()) return toast('Сначала вставь ссылку');
   try {
-    await DLX.start(DL.url, { mode: DL.mode, uncensored: DL.unc, spId: localStorage.spId || '', spSecret: localStorage.spSecret || '' });
+    await DLX.start(link, { mode: DL.mode, uncensored: DL.unc, spId: localStorage.spId || '', spSecret: localStorage.spSecret || '' });
   } catch (e) {
     return toast(dlError(e));
   }
@@ -246,6 +247,7 @@ function downloaderScreen() {
   });
   const screen = [
     el('header', { className: 'top' }, iconButton('back', 'Назад', () => go2home()), el('h1', { textContent: 'Загрузчик' })),
+    dlSearchSection(),
     section('Ссылка', input, el('div', { className: 'bar dl-bar' }, paste, seg)),
     section('Куда добавить', dlDestination(),
       el('div', { className: 'hint', textContent: 'Скачанные треки сразу появляются в медиатеке. Для плейлиста или альбома по умолчанию создаётся плейлист с тем же названием. Длинный плейлист Spotify можно разбить на части по 100 треков: вставь все ссылки сразу, выбери один плейлист (или «Новый плейлист…») и всё соберётся в него. Позже можно докачать ещё части: уже скачанные треки пропускаются.' }),
@@ -261,6 +263,89 @@ function downloaderScreen() {
   return screen;
 }
 const go2home = () => go({ name: 'home' });
+
+// ---------- Поиск по названию и исполнителю (каталог Apple Music: варианты и оригинальные обложки синглов) ----------
+const DLS = { q: '', res: [], busy: false, pick: new Map(), timer: 0, ticket: 0 };
+
+async function dlSearch(q) {
+  q = q.trim();
+  const ticket = ++DLS.ticket;
+  if (q.length < 2) { DLS.res = []; DLS.busy = false; return dlPaintRes(); }
+  DLS.busy = true;
+  dlPaintRes();
+  try {
+    const get = async (country) => {
+      const r = await fetch(`https://itunes.apple.com/search?entity=song&limit=25&country=${country}&term=${encodeURIComponent(q)}`);
+      return (await r.json()).results || [];
+    };
+    const lists = await Promise.allSettled([get('RU'), get('US')]);
+    const seen = new Set(), out = [];
+    for (const l of lists) for (const r of l.status === 'fulfilled' ? l.value : []) {
+      if (!r.trackName || !r.artistName) continue;
+      const key = (r.artistName + '|' + r.trackName).toLowerCase().replace(/[^\p{L}\p{N}|]/gu, '');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        id: String(r.trackId), title: r.trackName, artist: r.artistName, album: r.collectionName || '',
+        year: (r.releaseDate || '').slice(0, 4), dur: r.trackTimeMillis || 0, explicit: r.trackExplicitness === 'explicit',
+        small: String(r.artworkUrl100 || '').replace('100x100bb', '200x200bb'),
+        cover: String(r.artworkUrl100 || '').replace('100x100bb', '1200x1200bb'),
+      });
+    }
+    if (ticket !== DLS.ticket) return;
+    DLS.res = out;
+  } catch {
+    if (ticket !== DLS.ticket) return;
+    DLS.res = [];
+    toast('Поиск не сработал: проверь интернет');
+  }
+  DLS.busy = false;
+  dlPaintRes();
+}
+
+function dlPickUrl(t) {
+  const p = new URLSearchParams({ artist: t.artist, title: t.title, album: t.album, year: t.year, dur: String(t.dur), cover: t.cover, ex: t.explicit ? '1' : '0' });
+  return 'mymusic-track://x?' + p.toString().replace(/\+/g, '%20');
+}
+
+function dlPaintRes() {
+  const box = document.getElementById('dl-res');
+  if (!box) return;
+  box.replaceChildren();
+  if (DLS.busy) box.append(el('div', { className: 'sub', textContent: 'Ищу…' }));
+  else if (!DLS.res.length && DLS.q.trim().length >= 2) box.append(el('div', { className: 'sub', textContent: 'Ничего не нашлось. Попробуй другое написание или только название.' }));
+  for (const t of DLS.res) {
+    const on = DLS.pick.has(t.id);
+    const row = el('button', { className: 'dl-hit' + (on ? ' on' : ''), title: 'Нажми, чтобы выбрать' },
+      el('img', { className: 'dl-hit-cover', src: t.small, loading: 'lazy', alt: '' }),
+      el('span', { className: 'dl-hit-text' },
+        el('b', { textContent: t.title + (t.explicit ? ' 🅴' : '') }),
+        el('span', { textContent: [t.artist, t.album, t.year].filter(Boolean).join(' · ') })),
+      el('span', { className: 'dl-hit-dur', textContent: t.dur ? `${Math.floor(t.dur / 60000)}:${String(Math.floor(t.dur / 1000) % 60).padStart(2, '0')}` : '' }),
+      el('span', { className: 'dl-hit-mark', textContent: on ? '✓' : '+' }));
+    row.onclick = () => { if (DLS.pick.has(t.id)) DLS.pick.delete(t.id); else DLS.pick.set(t.id, t); dlPaintRes(); };
+    box.append(row);
+  }
+  if (DLS.pick.size) {
+    const go = el('button', { className: 'primary dl-go', textContent: `Скачать выбранные (${DLS.pick.size})`, disabled: DL.running });
+    go.onclick = () => {
+      const urls = [...DLS.pick.values()].map(dlPickUrl).join(' ');
+      DLS.pick.clear();
+      dlStart(urls);
+    };
+    box.append(go);
+  }
+}
+
+function dlSearchSection() {
+  const input = el('input', { className: 'dl-input dl-search', type: 'search', value: DLS.q, placeholder: 'Найти трек: название и/или исполнитель, даже неточно', autocomplete: 'off' });
+  input.oninput = () => { DLS.q = input.value; clearTimeout(DLS.timer); DLS.timer = setTimeout(() => dlSearch(DLS.q), 450); };
+  input.onkeydown = (e) => { if (e.key === 'Enter') { clearTimeout(DLS.timer); dlSearch(DLS.q); } };
+  setTimeout(dlPaintRes);
+  return el('section', { className: 'dl-card' }, el('h3', { textContent: 'Поиск' }), input,
+    el('div', { id: 'dl-res', className: 'dl-res' }),
+    el('div', { className: 'hint', textContent: 'Выбери один или несколько вариантов: обложка берётся оригинальная (как у сингла), звук ищется на YouTube Music с проверкой длины.' }));
+}
 
 // На телефоне кнопок в нижней панели и так много: вход в загрузчик и подборки лежит на главной
 let DL_READY = false;
