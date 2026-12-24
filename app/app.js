@@ -836,6 +836,7 @@ function playlistMore(p, ids, anchor, first = []) {
     ids.some((id) => !onDevice.has(id)) && ['Скачать на устройство', () => downloadForOffline(ids)],
     '-',
     p && !p.share && ['Удалить плейлист', () => deletePlaylist(p), 'danger'],
+    p && !p.share && ids.length > 0 && ['Удалить плейлист вместе с треками', () => deletePlaylistWithTracks(p), 'danger'],
     p?.share && [p.share.role === 'owner' ? 'Перестать делиться' : 'Выйти из плейлиста', () => dropShare(p), 'danger'],
   ], anchor);
 }
@@ -1338,6 +1339,25 @@ async function deletePlaylist(p) {
     playlists = playlists.filter((x) => x.id !== p.id);
     go({ name: 'home' });
   }, async () => {
+    await done(store('playlists', 'readwrite').delete(p.id));
+    markDeleted(p.id);
+    playlists = playlists.filter((x) => x.id !== p.id);
+    render();
+  });
+}
+
+// Плейлист вместе с его треками: треки пропадают из библиотеки и из других плейлистов, после синхронизации — с Диска
+async function deletePlaylistWithTracks(p) {
+  const ids = p.tracks.filter((id) => byId(id));
+  if (!await ask(`Удалить плейлист «${p.name}» вместе с треками (${ids.length})? Треки пропадут из библиотеки, из других плейлистов и (после синхронизации) с Диска и других устройств.`, '', false)) return;
+  const gone = new Set(ids);
+  deferDelete(`Плейлист «${p.name}» и треки (${ids.length}) удалены`, () => {
+    if (gone.has(current)) { audio.pause(); audio.removeAttribute('src'); current = null; stopMedia(); document.body.classList.remove('full-player'); }
+    tracks = tracks.filter((t) => !gone.has(t.id));
+    playlists = playlists.filter((x) => x.id !== p.id);
+    go({ name: 'home' });
+  }, async () => {
+    for (const id of ids) await removeTrack(id);
     await done(store('playlists', 'readwrite').delete(p.id));
     markDeleted(p.id);
     playlists = playlists.filter((x) => x.id !== p.id);
