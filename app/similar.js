@@ -568,16 +568,20 @@ async function friExtras(p) {
     if (FRI.stop) break;
     FRI.note = 'Ищу альбом: ' + e.artist + ' — ' + e.title; friPaint();
     const id = await friFindAlbum(e);
-    if (id) { albumUrls.push('https://www.youtube.com/playlist?list=' + id); gotAlbums.push(albumKey(e)); localStorage.friAlbums = gotAlbums.filter(Boolean).slice(-300).join('|'); } else albumLost++;
+    if (id) { albumUrls.push({ url: 'https://www.youtube.com/playlist?list=' + id, key: albumKey(e) }); } else albumLost++;
   }
   notFound += albumLost;
   while (albumUrls.length && !FRI.stop) {
     const chunk = albumUrls.splice(0, 3);
-    Object.assign(DL, { url: chunk.join(' '), dest: p.id, mode: 0 });
+    Object.assign(DL, { url: chunk.map((x) => x.url).join(' '), dest: p.id, mode: 0 });
     await dlStart();
     if (!DL.running) break;
     while (DL.running || DL.polling) { FRI.note = 'Качаю альбомы: треков ' + (done + DL.done); friPaint(); await simSleep(700); }
     done += DL.done;
+    if (DL.done > 0) { // запоминаем альбомы только после успешной закачки
+      for (const x of chunk) gotAlbums.push(x.key);
+      localStorage.friAlbums = gotAlbums.filter(Boolean).slice(-300).join('|');
+    }
   }
   while (ids.length && !FRI.stop) {
     const chunk = ids.splice(0, 50);
