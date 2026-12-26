@@ -164,8 +164,13 @@ async function measureTrack(id, file) {
 // Измеряем заранее, чтобы громкость не менялась в начале трека:
 // пока музыка играет — только следующий трек, на паузе — понемногу всё остальное.
 let measuring = false;
+// Когда человек последний раз трогал экран: фоновый разбор треков (громкость, тишина) идёт только в покое, иначе приложение лагает
+let lastTouchAt = Date.now();
+for (const name of ['pointerdown', 'touchstart', 'touchmove', 'wheel', 'keydown']) addEventListener(name, () => { lastTouchAt = Date.now(); }, { passive: true, capture: true });
+const quietFor = (ms) => Date.now() - lastTouchAt > ms;
 async function measureAhead() {
   if (measuring || !normalizing() || !db) return;
+  if (!quietFor(audio.paused ? 30000 : 4000)) return;
   const next = plan[position + 1];
   const candidates = audio.paused ? tracks.filter((t) => !t.level && onDevice.has(t.id)).map((t) => t.id) : [next];
   const id = candidates.find((x) => x && byId(x) && !byId(x).level && onDevice.has(x));

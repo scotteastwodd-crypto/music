@@ -6,6 +6,9 @@ const TG_API = 'https://api.telegram.org';
 const tgToken = () => (localStorage.tgToken || '').trim();
 const TG_AUDIO = /\.(mp3|m4a|flac|ogg|opus|wav|aac)$/i;
 let tgBusy = false;
+let tgBusySince = 0, tgFailUntil = 0;
+// запрос с ограничением по времени: иначе при плохой сети «забираю из Telegram» зависает навсегда
+const tgFetch = (url, opts = {}, ms = 20000) => { const c = new AbortController(); const timer = setTimeout(() => c.abort(), ms); return fetch(url, { ...opts, signal: c.signal }).finally(() => clearTimeout(timer)); };
 
 async function tgCall(method, params = {}) {
   const res = await fetch(`${TG_API}/bot${tgToken()}/${method}`, {
@@ -67,7 +70,7 @@ async function tgAddFiles(files) {
 }
 
 async function tgSharedPull(silent) {
-  const info = await (await fetch(tgSharedUrl('pull'))).json();
+  const info = await (await tgFetch(tgSharedUrl('pull'))).json();
   if (!info.paired) { if (!silent) toast('Сначала нажми «Подключить Telegram» и «Старт» в Telegram'); return; }
   if (!info.items.length) { if (!silent) toast('Новой музыки нет: перешли треки боту'); return; }
   const files = [], okIds = [];
@@ -75,28 +78,32 @@ async function tgSharedPull(silent) {
   for (const item of info.items) {
     toast(`Telegram: скачиваю ${files.length + 1} из ${info.items.length}…`);
     try {
-      const res = await fetch(tgSharedUrl('file', `&m=${item.id}`));
+      const res = await tgFetch(tgSharedUrl('file', `&m=${item.id}`), {}, 90000);
       if (!res.ok) throw new Error('код ' + res.status);
       const blob = await res.blob();
       const name = decodeURIComponent(res.headers.get('x-file-name') || '') || item.name;
       const file = new File([blob], name, { type: blob.type || 'audio/mpeg' });
       if (item.thumb) {
-        try { const cr = await fetch(tgSharedUrl('file', `&m=${item.id}&t=1`)); if (cr.ok) file.meta = { cover: await cr.blob() }; } catch { /* без обложки */ }
+        try { const cr = await tgFetch(tgSharedUrl('file', `&m=${item.id}&t=1`)); if (cr.ok) file.meta = { cover: await cr.blob() }; } catch { /* без обложки */ }
       }
       files.push(file);
       okIds.push(item.id);
     } catch (e) { failed++; console.error(e); }
   }
-  if (files.length) await tgAddFiles(files);
-  if (okIds.length) await fetch(tgSharedUrl('ack'), { method: 'POST', body: JSON.stringify({ ids: okIds }) }).catch(() => {});
+  if (files.length) {
+    try { await tgAddFiles(files); } catch (e) { tgFailUntil = Date.now() + 5 * 60000; throw e; } // не удалось добавить: не крутим по кругу, повторим через 5 минут
+  }
+  if (okIds.length) await tgFetch(tgSharedUrl('ack'), { method: 'POST', body: JSON.stringify({ ids: okIds }) }).catch(() => {});
   toast(`Telegram: добавлено ${files.length}` + (failed ? `, не скачалось: ${failed}` : ''));
 }
 
 async function tgFetchTracks(silent = false) {
   if (silent !== true) silent = false;
+  if (tgBusy && Date.now() - tgBusySince > 3 * 60000) tgBusy = false; // прошлый забор завис
   if (tgBusy) return silent || toast('Уже забираю из Telegram');
+  if (silent && Date.now() < tgFailUntil) return;
   if (tgShared() && !tgToken()) {
-    tgBusy = true;
+    tgBusy = true; tgBusySince = Date.now();
     try { await tgSharedPull(silent); } catch (e) { if (!silent) toast('Telegram: ' + e.message); else console.warn(e); } finally { tgBusy = false; }
     return;
   }
@@ -301,12 +308,16 @@ function tgAuto() {
   tgFetchTracks(true);
 }
 // пока плеер открыт: раз в 10 секунд спрашиваем бота, не прислали ли музыку (одно лёгкое чтение, не нагружает бота)
-setInterval(async () => {
-  if (document.hidden || !navigator.onLine || !tgShared() || tgToken() || !localStorage.tgPair || !db || tgBusy) return;
+let tgPolling = false;
+async function tgPoll() {
+  if (tgPolling || document.hidden || !navigator.onLine || !tgShared() || tgToken() || !localStorage.tgPair || !db) return;
+  if (tgBusy && Date.now() - tgBusySince < 3 * 60000) return;
+  tgPolling = true;
   try {
-    const r = await (await fetch(tgSharedUrl('poll'))).json();
+    const r = await (await tgFetch(tgSharedUrl('poll'), {}, 8000)).json();
     if (r.n) { tgLast = Date.now(); tgFetchTracks(true); }
-  } catch { /* нет сети */ }
-}, 10000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(tgAuto, 1500); });
+  } catch { /* нет сети */ } finally { tgPolling = false; }
+}
+setInterval(tgPoll, 4000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { setTimeout(tgPoll, 300); setTimeout(tgAuto, 1500); } });
 setTimeout(tgAuto, 6000);

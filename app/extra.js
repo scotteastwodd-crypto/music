@@ -525,6 +525,7 @@ async function trimCheck(id) {
 }
 async function trimAhead() {
   if (trimming || !autoTrimOn() || !db) return;
+  if (typeof quietFor === 'function' && !quietFor(audio.paused ? 30000 : 4000)) return;
   const next = plan[position + 1];
   const id = audio.paused ? tracks.find(needsTrimCheck)?.id : next && byId(next) && needsTrimCheck(byId(next)) ? next : null;
   if (!id) return;

@@ -31,7 +31,9 @@ function startScene(name, holder) {
   const loop = (now) => {
     frame = requestAnimationFrame(loop);
     if (document.hidden) { last = now; return; } // свёрнуто или в трее — вообще не рисуем
-    if (now - last < 32) return; // ~30 кадров везде: фон плавный, а интерфейс не дёргается из-за нагрузки
+    // ~30 кадров; на телефоне 24, а если ничего не трогали больше минуты и музыка на паузе — 8 (экономим батарею)
+    const resting = typeof quietFor === 'function' && audio.paused && quietFor(60000);
+    if (now - last < (resting ? 125 : phone.matches ? 42 : 32)) return;
     if (!document.hasFocus() && now - last < 250) return; // окно не в фокусе — почти не рисуем
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
