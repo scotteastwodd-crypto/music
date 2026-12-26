@@ -302,6 +302,7 @@ async function play(id, list, back = false, { at = 0 } = {}) {
   remember(id, back);
   current = id;
   resumeAt = null;
+  if (typeof flushForget === 'function') flushForget();
   audio.src = URL.createObjectURL(await sourceFor(id, file));
   // длинный трек продолжаем с места, где остановились; тишину в начале пропускаем
   let resumed = 0;
@@ -1384,7 +1385,7 @@ async function removeTrack(id) {
   tracks = tracks.filter((t) => t.id !== id);
   onDevice.delete(id);
   forgetTrack(id);
-  if (current === id) { audio.pause(); audio.removeAttribute('src'); current = null; stopMedia(); document.body.classList.remove('full-player'); }
+  if (current === id) { try { localStorage.lastReset = new Date().toISOString() + ' removeTrack ' + id + ' ' + String(new Error().stack).split('\n').slice(2,5).join('|'); } catch {} audio.pause(); audio.removeAttribute('src'); current = null; stopMedia(); document.body.classList.remove('full-player'); }
   render();
 }
 

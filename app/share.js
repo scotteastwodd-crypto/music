@@ -214,9 +214,15 @@ async function syncOneShare(p, files, api) {
 }
 
 // Чужой трек больше нигде не нужен — убираем с устройства (на чужом Диске он остаётся).
+const forgetLater = new Set();
+async function flushForget() {
+  for (const id of [...forgetLater]) if (id !== current) { forgetLater.delete(id); await forgetRemote(id).catch(console.warn); }
+}
 async function forgetRemote(id) {
   const t = byId(id);
   if (!t?.remote || t.liked || playlists.some((p) => p.tracks.includes(id))) return;
+  // трек сейчас играет: не обрываем музыку, уберём его, когда включится другой
+  if (id === current) { forgetLater.add(id); return; }
   await removeTrack(id);
 }
 
