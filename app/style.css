@@ -652,3 +652,5 @@ html:not([data-theme="classic"]) .sim-card { background: #0000005c; backdrop-fil
   body.full-player #now-share { order: 2; }
   body.full-player #queue-button { order: 3; }
 }
+
+#duration { cursor: pointer; }

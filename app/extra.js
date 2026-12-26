@@ -596,3 +596,50 @@ audio.addEventListener('timeupdate', () => {
     if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.6) step(dx < 0 ? 1 : -1);
   });
 })();
+
+// ---------- мелкие удобства ----------
+// Название трека в заголовке окна (на ПК: видно в панели задач и при наведении)
+if (window.desktop) {
+  const title = () => { const t = byId(current); document.title = t ? t.artist + ' — ' + t.title : 'Моя музыка'; };
+  for (const name of ['loadstart', 'play', 'pause', 'emptied']) audio.addEventListener(name, title);
+}
+
+// Быстрые клавиши (любая раскладка): L — в любимые, M — без звука, Q — очередь
+document.addEventListener('keydown', async (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || document.querySelector('dialog[open]') || e.target.closest('input, textarea, select')) return;
+  if (e.code === 'KeyL' && current) { e.preventDefault(); await toggleLike(current); toast(byId(current)?.liked ? 'В любимых' : 'Убрано из любимых'); }
+  else if (e.code === 'KeyM') { e.preventDefault(); audio.muted = !audio.muted; toast(audio.muted ? 'Звук выключен' : 'Звук включён'); }
+  else if (e.code === 'KeyQ') { e.preventDefault(); toggleQueue(); }
+});
+
+// Двойной тап по обложке в полном плеере — в любимые
+(() => {
+  const cover = document.querySelector('#now-cover');
+  let last = 0, x = 0, y = 0;
+  cover.addEventListener('touchend', (ev) => {
+    if (!document.body.classList.contains('full-player') || !current) return;
+    const t = ev.changedTouches[0];
+    if (Math.hypot(t.clientX - x, t.clientY - y) > 12 && x) { x = 0; return; }
+    const now = Date.now();
+    if (now - last < 320) {
+      last = 0;
+      const track = byId(current);
+      if (track && !track.liked) { toggleLike(current); toast('Добавлено в любимые'); } else toast('Уже в любимых');
+      navigator.vibrate?.(15);
+    } else last = now;
+  });
+  cover.addEventListener('touchstart', (ev) => { x = ev.touches[0].clientX; y = ev.touches[0].clientY; }, { passive: true });
+})();
+
+// Свайп по мини-плееру: влево — следующий трек, вправо — прошлый
+(() => {
+  const now = document.querySelector('#player .now');
+  let x0 = null, y0 = 0;
+  now.addEventListener('touchstart', (e) => { x0 = !document.body.classList.contains('full-player') && e.touches.length === 1 ? e.touches[0].clientX : null; y0 = e.touches[0].clientY; }, { passive: true });
+  now.addEventListener('touchend', (e) => {
+    if (x0 === null || !current) return;
+    const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
+    x0 = null;
+    if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.6) { step(dx < 0 ? 1 : -1); navigator.vibrate?.(10); }
+  });
+})();

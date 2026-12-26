@@ -1541,14 +1541,17 @@ $('#now-like').onclick = () => toggleLike(current);
 $('#now-share').onclick = (e) => { e.stopPropagation(); if (current) shareTrack(current); };
 $('#from').onclick = () => { const v = (playSource || {}).view; document.body.classList.remove('full-player'); if (v) go(v); };
 $('#now-add').onclick = (e) => { e.stopPropagation(); if (current) playlistSheet([current]); };
+$('#duration').onclick = () => { showRemain = !showRemain; localStorage.remain = showRemain ? '1' : '0'; $('#duration').textContent = durationText(); };
 $('#seek').oninput = (e) => { if (audio.duration) audio.currentTime = e.target.value / 1000 * audio.duration; };
 $('#volume').oninput = (e) => { userVolume = e.target.value / 100; localStorage.volume = e.target.value; applyVolume(); };
 
 audio.onplay = audio.onpause = renderPlayer;
 audio.onended = () => { if (!longStillCooking()) trackEnded(); };
+let showRemain = localStorage.remain === '1'; // справа время до конца (−2:24) вместо длины трека
+const durationText = () => (showRemain && audio.duration ? '−' + fmt(audio.duration - audio.currentTime) : fmt(audio.duration));
 audio.ontimeupdate = () => {
   $('#time').textContent = fmt(audio.currentTime);
-  $('#duration').textContent = fmt(audio.duration);
+  $('#duration').textContent = durationText();
   const part = audio.duration ? audio.currentTime / audio.duration : 0;
   $('#seek').value = part * 1000;
   $('#mini-line').style.width = `${part * 100}%`;
