@@ -380,6 +380,7 @@ const ICONS = {
   back: '<path d="M15 5l-7 7 7 7"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="M16.500 16.500L21 21"/>',
   down: '<path d="M12 5v14M6 13l6 6 6-6"/>',
+  share: '<circle cx="18" cy="5" r="2.6"/><circle cx="6" cy="12" r="2.6"/><circle cx="18" cy="19" r="2.6"/><path d="M8.3 10.7l7.4-4.4M8.3 13.3l7.4 4.4"/>',
   pin: '<path d="M9 4h6l-1 7 3 3H7l3-3zM12 14v6"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
   inOrder: '<path d="M4 6h10M4 12h10M4 18h7M19 5v13m0 0l-3-3m3 3l3-3"/>',
@@ -1260,6 +1261,10 @@ function renderPlayer() {
   $('#repeat').classList.toggle('on', repeatMode !== 'off');
   $('#repeat').title = REPEATS.find(([id]) => id === repeatMode)[1];
   setIcon($('#queue-button'), 'queue');
+  setIcon($('#now-share'), 'share');
+  const src = playSource || { kind: 'Играет из', name: 'Моя музыка', view: { name: 'home' } };
+  $('#from-kind').textContent = src.kind;
+  $('#from-name').textContent = src.name;
   setIcon($('#sleep-button'), 'moon');
   $('#sleep-button').classList.toggle('on', !!(sleepAt || sleepAfterTrack));
   const name = audio.paused ? 'play' : 'pause';
@@ -1533,6 +1538,8 @@ $('#repeat').onclick = (e) => { e.stopPropagation(); chooseRepeat(e.currentTarge
 $('#queue-button').onclick = () => toggleQueue();
 $('#sleep-button').onclick = (e) => { e.stopPropagation(); sleepMenu(e.currentTarget); };
 $('#now-like').onclick = () => toggleLike(current);
+$('#now-share').onclick = (e) => { e.stopPropagation(); if (current) shareTrack(current); };
+$('#from').onclick = () => { const v = (playSource || {}).view; document.body.classList.remove('full-player'); if (v) go(v); };
 $('#now-add').onclick = (e) => { e.stopPropagation(); if (current) playlistSheet([current]); };
 $('#seek').oninput = (e) => { if (audio.duration) audio.currentTime = e.target.value / 1000 * audio.duration; };
 $('#volume').oninput = (e) => { userVolume = e.target.value / 100; localStorage.volume = e.target.value; applyVolume(); };

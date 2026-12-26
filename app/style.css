@@ -625,3 +625,30 @@ html:not([data-theme="classic"]) .sim-card { background: #0000005c; backdrop-fil
 .fri-banner .dl-bar { margin-top: 8px; }
 .dl-card .sub, .dl-card .title, .fri-banner .sub { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.35; }
 #dialog-title { white-space: pre-line; }
+
+/* ---------- полноэкранный плеер на телефоне: как в Spotify ---------- */
+#from, #now-share { display: none; }
+@media (max-width: 760px) {
+  body.full-player #from { display: flex; flex-direction: column; align-items: center; position: absolute; top: 14px; left: 64px; right: 64px; padding: 4px 0; background: none; border: 0; color: #fff; font: inherit; text-align: center; }
+  body.full-player #from small { font-size: 12px; opacity: .8; }
+  body.full-player #from b { font-size: 14px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  body.full-player #player { justify-content: flex-start; gap: 18px; padding: 72px 22px 22px; }
+  body.full-player #player .now { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 12px; row-gap: 22px; text-align: left; }
+  body.full-player #now-cover { grid-column: 1 / -1; width: 100%; height: auto; aspect-ratio: 1; max-height: 46vh; justify-self: center; object-fit: cover; }
+  body.full-player #player .meta { grid-column: 1; min-width: 0; }
+  body.full-player #now-title { font-size: 22px; }
+  body.full-player #player .now-buttons { grid-column: 2; grid-row: 2; gap: 0; }
+  body.full-player #now-add { display: none; }
+  body.full-player #now-like.on { color: #1ed760; }
+  body.full-player .center { gap: 18px; }
+  body.full-player .extra { margin-top: auto; align-items: center; }
+  body.full-player #speed { margin-right: 6px; }
+  body.full-player #now-share { display: inline-grid; margin-left: auto; }
+}
+@media (max-width: 760px) {
+  body.full-player #now-cover { width: min(100%, 46vh); }
+  body.full-player #speed { order: 0; }
+  body.full-player #sleep-button { order: 1; }
+  body.full-player #now-share { order: 2; }
+  body.full-player #queue-button { order: 3; }
+}

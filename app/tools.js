@@ -51,7 +51,7 @@ async function shareTrack(id) {
     // если телефон не умеет её делать — отправляем файлом, а не голосовым.
     let shared = new File([file], name, { type: mimeFor(name, file) });
     let mime = shared.type;
-    if (name.endsWith('.ogg') && !window.desktop) {
+    if ((name.endsWith('.ogg') || (name.endsWith('.m4a') && isAndroidApp())) && !window.desktop) {
       const m4a = await toM4aForShare(shared, t);
       if (m4a) { shared = m4a; name = m4a.name; mime = m4a.type; } else mime = 'application/octet-stream';
     }
@@ -145,8 +145,11 @@ async function toM4aForShare(file, track) {
     const pcm = await new OfflineAudioContext(2, 1, 48000).decodeAudioData(await (await playableFile(file)).arrayBuffer());
     const cover = track?.cover instanceof Blob ? new Uint8Array(await track.cover.arrayBuffer()) : null;
     const tags = track && { title: track.title, artist: unknownArtist(track) ? '' : track.artist, album: track.album, cover, coverPng: track?.cover?.type === 'image/png' };
+    // на Android Telegram считает m4a/ogg голосовым сообщением, поэтому там сразу mp3
+    const mp3first = isAndroidApp() ? await toMp3(pcm, tags).catch(() => null) : null;
+    if (mp3first) return new File([mp3first], file.name.replace(/\.(ogg|m4a)$/, '.mp3'), { type: 'audio/mpeg' });
     const m4a = await toAac(pcm, 160, null, tags).catch(() => null);
-    if (m4a) return new File([m4a], file.name.replace(/.ogg$/, '.m4a'), { type: 'audio/mp4' });
+    if (m4a) return new File([m4a], file.name.replace(/\.(ogg|m4a)$/, '.m4a'), { type: 'audio/mp4' });
     // телефон не умеет делать m4a (так бывает на Android) — делаем mp3, он получается везде
     const mp3 = await toMp3(pcm, tags);
     return mp3 && new File([mp3], file.name.replace(/.ogg$/, '.mp3'), { type: 'audio/mpeg' });

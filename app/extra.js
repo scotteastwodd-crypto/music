@@ -583,3 +583,16 @@ audio.addEventListener('timeupdate', () => {
   trimmedSrc = audio.src;
   trackEnded();
 });
+
+// ---------- свайп по обложке в полном плеере: влево — дальше, вправо — назад ----------
+(() => {
+  let x0 = null, y0 = 0;
+  const cover = document.querySelector('#now-cover');
+  cover.addEventListener('touchstart', (e) => { if (!document.body.classList.contains('full-player') || e.touches.length !== 1) return; x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
+  cover.addEventListener('touchend', (e) => {
+    if (x0 === null) return;
+    const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
+    x0 = null;
+    if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.6) step(dx < 0 ? 1 : -1);
+  });
+})();

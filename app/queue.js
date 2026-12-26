@@ -15,6 +15,7 @@ let userQueue = []; // добавленное вручную: играет ра�
 let played = [];    // для кнопки «назад»
 // Порядок и повтор запоминаем отдельно для каждого плейлиста и «Любимых»
 let modeKey = '';
+let playSource = null; // откуда включили: {kind, name, view}
 const modeKeyNow = () => (view.name === 'playlist' ? 'p:' + view.id : view.name === 'liked' ? 'liked' : '');
 const savedModes = () => { try { return JSON.parse(localStorage.listModes || '{}'); } catch { return {}; } };
 function rememberModes() {
@@ -81,6 +82,7 @@ function arrange(anchor) {
 
 function setContext(id, list) {
   context = [...list];
+  playSource = sourceNow();
   modeKey = modeKeyNow();
   applyModes(modeKey);
   // найденное поиском и одиночный трек продолжаются автовоспроизведением
@@ -412,4 +414,12 @@ function trackEnded() {
     return renderPlayer();
   }
   step(1, true);
+}
+
+// Откуда играет музыка (для шапки полноэкранного плеера)
+function sourceNow() {
+  const p = view.name === 'playlist' ? playlists.find((x) => x.id === view.id) : null;
+  if (p) return { kind: 'Из плейлиста', name: p.name, view: { name: 'playlist', id: p.id } };
+  const names = { liked: 'Любимые', top: 'Часто слушаю', recent: 'Недавно', fresh: 'Новые', forgotten: 'Забытые', search: 'Поиск' };
+  return { kind: 'Играет из', name: names[view.name] || 'Моя музыка', view: names[view.name] ? { name: view.name } : { name: 'home' } };
 }
