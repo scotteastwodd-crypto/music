@@ -656,6 +656,81 @@ function syncQuickBass() { const q = $('#bass-quick'); if (q) q.value = bass; }
   $('#player').addEventListener('wheel', (e) => {
     if (isPhone() || e.target.closest('#queue-panel, select')) return;
     e.preventDefault();
+    if (e.target.closest('.progress')) return seekBy(e.deltaY < 0 ? 5 : -5); // над полосой перемотки колесо листает трек
     nudgeVolume(e.deltaY < 0 ? 5 : -5);
   }, { passive: false });
+})();
+
+
+// ---------- плавная пауза и старт ----------
+let needFadeIn = false, fadeTimer = 0;
+function rampVolume(from, to, ms, done) {
+  clearInterval(fadeTimer);
+  const t0 = performance.now();
+  fadeTimer = setInterval(() => {
+    const k = Math.min(1, (performance.now() - t0) / ms);
+    audio.volume = Math.max(0, Math.min(1, from + (to - from) * k));
+    if (k >= 1) { clearInterval(fadeTimer); done?.(); }
+  }, 20);
+}
+function softPause() {
+  if (audio.paused) return;
+  needFadeIn = true;
+  if (graph) {
+    const { context, gain } = graph;
+    gain.gain.cancelScheduledValues(context.currentTime);
+    gain.gain.setTargetAtTime(0, context.currentTime, 0.05);
+    setTimeout(() => { audio.pause(); applyVolume(); }, 220);
+  } else {
+    const from = audio.volume;
+    rampVolume(from, 0, 200, () => { audio.pause(); applyVolume(); });
+  }
+}
+audio.addEventListener('play', () => {
+  if (!needFadeIn) return;
+  needFadeIn = false;
+  if (graph) {
+    const { context, gain } = graph;
+    gain.gain.cancelScheduledValues(context.currentTime);
+    gain.gain.setValueAtTime(0, context.currentTime);
+    applyVolume();
+  } else {
+    applyVolume();
+    const to = audio.volume;
+    audio.volume = 0;
+    rampVolume(0, to, 250);
+  }
+});
+
+// ---------- значок звука: выключить и включить, двойной клик по обложке — в любимые (ПК) ----------
+(() => {
+  const mute = $('#mute');
+  const icon = () => { mute.textContent = audio.muted || audio.volume === 0 && !graph ? '🔇' : '🔊'; };
+  mute.onclick = () => { audio.muted = !audio.muted; icon(); toast(audio.muted ? 'Звук выключен' : 'Звук включён'); };
+  audio.addEventListener('volumechange', icon);
+  $('#now-cover').addEventListener('dblclick', async () => {
+    if (isPhone() || !current) return;
+    await toggleLike(current);
+    toast(byId(current)?.liked ? 'В любимых' : 'Убрано из любимых');
+  });
+})();
+
+// ---------- громкость запоминается отдельно для наушников и колонок (ПК, если система сообщает об устройствах) ----------
+(async () => {
+  if (!navigator.mediaDevices?.enumerateDevices || window.Capacitor) return;
+  const outKey = async () => {
+    try { return (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audiooutput').map((d) => d.deviceId + d.label).sort().join('|'); } catch { return ''; }
+  };
+  const load = () => { try { return JSON.parse(localStorage.volByOut || '{}'); } catch { return {}; } };
+  let key = await outKey();
+  if (!key) return;
+  const slider = $('#volume');
+  slider.addEventListener('input', () => { const m = load(); m[key] = slider.value; localStorage.volByOut = JSON.stringify(m); });
+  navigator.mediaDevices.addEventListener('devicechange', async () => {
+    const next = await outKey();
+    if (!next || next === key) return;
+    key = next;
+    const saved = load()[key];
+    if (saved !== undefined && saved !== slider.value) { slider.value = saved; slider.dispatchEvent(new Event('input')); toast('Громкость для этого выхода: ' + saved + '%'); }
+  });
 })();

@@ -327,7 +327,7 @@ async function play(id, list, back = false, { at = 0 } = {}) {
 
 function toggle() {
   if (notLoaded()) return continueSession();
-  if (current) return audio.paused ? resumePlayback() : audio.pause();
+  if (current) return audio.paused ? resumePlayback() : (typeof softPause === 'function' ? softPause() : audio.pause());
   const list = visibleIds();
   startList(list);
 }
@@ -473,7 +473,20 @@ function trackRow(id, i, ids, { context = ids, dates = false, plays = false } = 
       e.preventDefault();
       trackMenu(id, atMouse(e));
     };
+    // долгое нажатие на телефоне открывает то же меню, что и «⋯» (в плейлистах оно занято перетаскиванием)
+    if (touchPhone() && view.name !== 'playlist') {
+      let timer = 0, sx = 0, sy = 0;
+      const cancel = () => { clearTimeout(timer); timer = 0; };
+      row.addEventListener('touchstart', (e) => {
+        if (selecting || e.touches.length !== 1) return;
+        sx = e.touches[0].clientX; sy = e.touches[0].clientY;
+        timer = setTimeout(() => { timer = 0; row.dataset.held = '1'; navigator.vibrate?.(15); trackMenu(id, more); }, 550);
+      }, { passive: true });
+      row.addEventListener('touchmove', (e) => { if (timer && Math.hypot(e.touches[0].clientX - sx, e.touches[0].clientY - sy) > 10) cancel(); }, { passive: true });
+      row.addEventListener('touchend', cancel); row.addEventListener('touchcancel', cancel);
+    }
     row.onclick = () => {
+      if (row.dataset.held) { delete row.dataset.held; return; }
       if (!selecting) return play(id, context);
       selecting.ids[chosen ? 'delete' : 'add'](id);
       render();
