@@ -585,17 +585,34 @@ audio.addEventListener('timeupdate', () => {
   trackEnded();
 });
 
-// ---------- свайп по обложке в полном плеере: влево — дальше, вправо — назад ----------
+// ---------- свайп в полном плеере: обложка едет за пальцем, влево — дальше, вправо — назад ----------
 (() => {
-  let x0 = null, y0 = 0;
-  const cover = document.querySelector('#now-cover');
-  cover.addEventListener('touchstart', (e) => { if (!document.body.classList.contains('full-player') || e.touches.length !== 1) return; x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
-  cover.addEventListener('touchend', (e) => {
-    if (x0 === null) return;
-    const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
+  const player = document.querySelector('#player'), cover = document.querySelector('#now-cover');
+  let x0 = null, y0 = 0, moved = false;
+  const full = () => document.body.classList.contains('full-player');
+  player.addEventListener('touchstart', (ev) => {
     x0 = null;
-    if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.6) step(dx < 0 ? 1 : -1);
-  });
+    if (!full() || ev.touches.length !== 1 || ev.target.closest('input, button, select, .progress, .controls, .extra')) return;
+    x0 = ev.touches[0].clientX; y0 = ev.touches[0].clientY; moved = false;
+  }, { passive: true });
+  player.addEventListener('touchmove', (ev) => {
+    if (x0 === null) return;
+    const dx = ev.touches[0].clientX - x0, dy = ev.touches[0].clientY - y0;
+    if (!moved && Math.abs(dy) > Math.abs(dx)) { x0 = null; return; }
+    moved = true;
+    cover.style.transition = 'none';
+    cover.style.transform = 'translateX(' + Math.max(-120, Math.min(120, dx * 0.5)) + 'px)';
+  }, { passive: true });
+  const finish = (ev) => {
+    if (x0 === null) return;
+    const dx = (ev.changedTouches?.[0]?.clientX ?? x0) - x0;
+    x0 = null;
+    cover.style.transition = 'transform .2s ease';
+    cover.style.transform = '';
+    if (moved && Math.abs(dx) > 70) { step(dx < 0 ? 1 : -1); navigator.vibrate?.(8); }
+  };
+  player.addEventListener('touchend', finish);
+  player.addEventListener('touchcancel', finish);
 })();
 
 // ---------- мелкие удобства ----------

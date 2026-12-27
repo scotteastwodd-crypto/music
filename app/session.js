@@ -68,6 +68,7 @@ audio.addEventListener('timeupdate', () => {
 });
 audio.addEventListener('pause', () => { saveSession(); saveBookmark(); });
 audio.addEventListener('play', saveSession);
+setInterval(() => { if (!audio.paused) saveSession(); }, 5000);
 document.addEventListener('visibilitychange', () => { if (document.hidden) saveSession(); });
 addEventListener('pagehide', () => { saveSession(); saveBookmark(); });
 

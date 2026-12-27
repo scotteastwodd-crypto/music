@@ -1504,6 +1504,7 @@ function trackMenu(id, anchor, extras = []) {
     option('Добавить в очередь', () => addToQueue(id)),
     el('hr'),
     option('Все треки исполнителя', () => { query = t.artist; go({ name: 'search' }); }),
+    option('Скопировать «Артист — Название»', async () => { const text = `${t.artist} — ${t.title}`; try { await navigator.clipboard.writeText(text); toast('Скопировано: ' + text); } catch { toast('Не удалось скопировать'); } }),
     option('Изменить название…', () => editTrack(id)),
     option(t.cover ? 'Сменить обложку…' : 'Найти обложку…', () => pickCover(id)),
     option(isAndroidApp() || canShareFiles() ? 'Отправить файлом' : 'Сохранить файлом', () => shareTrack(id)),

@@ -55,7 +55,7 @@ function playedHere() {
 }
 for (const name of ['play', 'pause', 'seeked']) audio.addEventListener(name, playedHere);
 audio.addEventListener('play', () => hideHandoff());
-setInterval(() => { if (!audio.paused) { localStorage.playedAt = Date.now(); publishNow(); } }, 30000);
+setInterval(() => { if (!audio.paused) { localStorage.playedAt = Date.now(); publishNow(); } }, 15000);
 
 // ---------- предлагаем продолжить то, что играло на другом ----------
 let checking = false;
@@ -111,7 +111,8 @@ async function continueFrom(data) {
 }
 
 setTimeout(checkHandoff, 3000);
-setInterval(checkHandoff, 45000);
+setInterval(checkHandoff, 20000);
+addEventListener('focus', () => setTimeout(checkHandoff, 800));
 window.addEventListener('online', () => setTimeout(checkHandoff, 3000));
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) return void setTimeout(checkHandoff, 1500);
