@@ -608,7 +608,10 @@ audio.addEventListener('timeupdate', () => {
   player.addEventListener('touchmove', (ev) => {
     if (x0 === null) return;
     const dx = ev.touches[0].clientX - x0, dy = ev.touches[0].clientY - y0;
-    if (!moved && Math.abs(dy) > Math.abs(dx)) { x0 = null; return; }
+    if (!moved) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 12) return; // ждём, пока палец сдвинется, и только тогда решаем: это свайп вбок или нет
+      if (Math.abs(dy) > Math.abs(dx)) { x0 = null; return; }
+    }
     moved = true;
     cover.style.transition = 'none';
     cover.style.transform = 'translateX(' + Math.max(-120, Math.min(120, dx * 0.5)) + 'px)';
@@ -619,7 +622,7 @@ audio.addEventListener('timeupdate', () => {
     x0 = null;
     cover.style.transition = 'transform .2s ease';
     cover.style.transform = '';
-    if (moved && Math.abs(dx) > 70) { step(dx < 0 ? 1 : -1); navigator.vibrate?.(8); }
+    if (moved && Math.abs(dx) > 50) { step(dx < 0 ? 1 : -1); navigator.vibrate?.(8); }
   };
   player.addEventListener('touchend', finish);
   player.addEventListener('touchcancel', finish);
@@ -668,7 +671,7 @@ document.addEventListener('keydown', async (e) => {
     if (x0 === null || !current) return;
     const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
     x0 = null;
-    if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.6) { step(dx < 0 ? 1 : -1); navigator.vibrate?.(10); }
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.3) { step(dx < 0 ? 1 : -1); navigator.vibrate?.(10); }
   });
 })();
 
