@@ -102,8 +102,7 @@ input[type=range] { accent-color: var(--accent); height: 4px; }
 #seek { flex: 1; }
 #boost { justify-self: end; }
 .volume { justify-self: end; display: flex; align-items: center; gap: 8px; }
-.volume { flex-direction: column; align-items: stretch; gap: 4px; }
-.vol-row { display: flex; align-items: center; gap: 8px; }
+.tune { justify-self: end; display: flex; flex-direction: column; gap: 4px; }
 #bass-quick { min-height: 28px; font-size: 12px; }
 #collapse, #mini-line { display: none; }
 
@@ -169,6 +168,7 @@ body.dragging #drop-hint { display: grid; }
   #player.idle { display: none; }
   #player .now { flex: 1; }
   .progress, #order, #prev, #repeat, #now-like, #now-add, #boost, .volume, .extra, #bass-quick { display: none; }
+  .tune { display: contents; }
   .controls { gap: 2px; }
   #play.round { width: 46px; height: 46px; background: none; color: #fff; font-size: 22px; }
   #next { font-size: 22px; color: #fff; }
