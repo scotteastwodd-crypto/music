@@ -200,6 +200,7 @@ function bassSelect() {
     bass = Number(select.value);
     localStorage.bass = bass;
     applyVolume();
+    if (typeof syncQuickBass === 'function') syncQuickBass();
   };
   return select;
 }

@@ -644,3 +644,18 @@ document.addEventListener('keydown', async (e) => {
     if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.6) { step(dx < 0 ? 1 : -1); navigator.vibrate?.(10); }
   });
 })();
+
+// ---------- быстрый басс рядом с громкостью и громкость колесом мыши (ПК) ----------
+function syncQuickBass() { const q = $('#bass-quick'); if (q) q.value = bass; }
+(() => {
+  const q = $('#bass-quick');
+  if (!q) return;
+  q.replaceChildren(...BASSES.map(([value, text]) => el('option', { value, textContent: '🎚 Басс: ' + (value ? '+' + value : 'выкл') })));
+  syncQuickBass();
+  q.onchange = () => { bass = Number(q.value); localStorage.bass = bass; applyVolume(); toast('Басс: ' + (bass ? '+' + bass + ' дБ' : 'выключен')); };
+  $('#player').addEventListener('wheel', (e) => {
+    if (isPhone() || e.target.closest('#queue-panel, select')) return;
+    e.preventDefault();
+    nudgeVolume(e.deltaY < 0 ? 5 : -5);
+  }, { passive: false });
+})();
