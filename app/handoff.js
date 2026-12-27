@@ -55,7 +55,7 @@ function playedHere() {
 }
 for (const name of ['play', 'pause', 'seeked']) audio.addEventListener(name, playedHere);
 audio.addEventListener('play', () => hideHandoff());
-setInterval(() => { if (!audio.paused) { localStorage.playedAt = Date.now(); publishNow(); } }, 15000);
+setInterval(() => { if (!audio.paused) { localStorage.playedAt = Date.now(); publishNow(); } }, 20000);
 
 // ---------- предлагаем продолжить то, что играло на другом ----------
 let checking = false;

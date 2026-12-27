@@ -322,8 +322,21 @@ async function play(id, list, back = false, { at = 0 } = {}) {
     // экран блокировки iPhone не всегда видит картинки из памяти страницы — даём её «внутри ссылки»
     if (IOS && track.cover) blobToBase64(track.cover).then((data) => { if (current === track.id) show(`data:${track.cover.type || 'image/jpeg'};base64,${data}`); }).catch(() => {});
   }
-  render();
+  refreshPlaying();
 }
+
+// Сменился трек: меняем подсветку у строк и плеер, а не строим весь список заново (так легче и не лагает).
+// Пока экран погашен, ничего не рисуем: обновим, когда вернёмся.
+let needFullRender = false;
+function refreshPlaying() {
+  if (document.hidden) { needFullRender = true; return renderPlayer(); }
+  if (selecting || ['top', 'recent', 'forgotten', 'queue', 'settings'].includes(view.name)) return render();
+  document.querySelectorAll('#main .row.playing').forEach((r) => r.classList.remove('playing'));
+  if (current) document.querySelector('#main .row[data-id="' + CSS.escape(current) + '"]')?.classList.add('playing');
+  renderPlayer();
+  renderQueuePanel();
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && needFullRender) { needFullRender = false; render(); } });
 
 function toggle() {
   if (notLoaded()) return continueSession();
@@ -447,6 +460,16 @@ function trackList(ids, options = {}) {
   return box;
 }
 
+// в поиске найденные буквы выделяем
+function hl(text) {
+  const q = view.name === 'search' ? String(query || '').trim() : '';
+  if (!q || !text) return [text];
+  const words = [...new Set(q.toLowerCase().split(/\s+/).filter((w) => w.length > 0))].map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  if (!words.length) return [text];
+  const parts = String(text).split(new RegExp('(' + words.join('|') + ')', 'ig'));
+  return parts.map((s, k) => (k % 2 === 1 ? el('mark', { textContent: s }) : s)).filter((s) => s !== '');
+}
+
 function trackRow(id, i, ids, { context = ids, dates = false, plays = false } = {}) {
   {
     const t = byId(id);
@@ -457,10 +480,10 @@ function trackRow(id, i, ids, { context = ids, dates = false, plays = false } = 
       el('span', { className: 'num', textContent: i + 1 }),
       coverEl(coverUrl(t)),
       el('div', { className: 'meta' },
-        el('div', { className: 'title', textContent: t.title }),
+        el('div', { className: 'title' }, ...hl(t.title)),
         el('div', { className: 'sub' },
           onDevice.has(id) && el('span', { className: 'saved', textContent: '⬇ ', title: 'Скачан на это устройство' }),
-          t.artist,
+          ...hl(t.artist),
           dates && t.added && el('span', { className: 'when', textContent: ` · ${addedAt(t)}` }),
           whoAdded(id) && el('span', { className: 'when', textContent: ` · от ${whoAdded(id)}` }),
           plays && t.plays && el('span', { className: 'when', textContent: ` · ${t.plays} ${t.plays % 10 === 1 && t.plays % 100 !== 11 ? 'раз' : [2, 3, 4].includes(t.plays % 10) && ![12, 13, 14].includes(t.plays % 100) ? 'раза' : 'раз'}` }))),
@@ -469,6 +492,16 @@ function trackRow(id, i, ids, { context = ids, dates = false, plays = false } = 
       !selecting && more,
       selecting && el('span', { className: 'check' }, chosen && icon('check')));
     row.dataset.id = id;
+    if (!touchPhone() && !selecting && view.name !== 'playlist') {
+      row.draggable = true;
+      row.addEventListener('dragstart', (e) => {
+        e.dataTransfer.setData('application/x-mymusic-track', JSON.stringify([id]));
+        e.dataTransfer.setData('text/plain', t.artist + ' — ' + t.title);
+        e.dataTransfer.effectAllowed = 'copy';
+        document.body.classList.add('drag-track');
+      });
+      row.addEventListener('dragend', () => document.body.classList.remove('drag-track'));
+    }
     row.oncontextmenu = (e) => {
       if (selecting || touchPhone()) return;
       e.preventDefault();
@@ -1566,6 +1599,7 @@ audio.onended = () => { if (!longStillCooking()) trackEnded(); };
 let showRemain = localStorage.remain === '1'; // справа время до конца (−2:24) вместо длины трека
 const durationText = () => (showRemain && audio.duration ? '−' + fmt(audio.duration - audio.currentTime) : fmt(audio.duration));
 audio.ontimeupdate = () => {
+  if (document.hidden) return; // экран погашен: полосу и время никто не видит
   $('#time').textContent = fmt(audio.currentTime);
   $('#duration').textContent = durationText();
   const part = audio.duration ? audio.currentTime / audio.duration : 0;

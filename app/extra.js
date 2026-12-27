@@ -801,3 +801,48 @@ audio.addEventListener('play', () => {
   document.addEventListener('visibilitychange', sync);
   new MutationObserver(sync).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 })();
+
+
+// ---------- перетащил трек на плейлист слева — он там (ПК) ----------
+(() => {
+  const list = $('#playlist-list');
+  const TYPE = 'application/x-mymusic-track';
+  const target = (ev) => (ev.dataTransfer?.types.includes(TYPE) ? ev.target.closest('.pl') : null);
+  const clear = () => list.querySelectorAll('.drop-target').forEach((n) => n.classList.remove('drop-target'));
+  list.addEventListener('dragover', (ev) => {
+    const pl = target(ev);
+    if (!pl) return;
+    ev.preventDefault();
+    ev.dataTransfer.dropEffect = 'copy';
+    if (!pl.classList.contains('drop-target')) { clear(); pl.classList.add('drop-target'); }
+  });
+  list.addEventListener('dragleave', (ev) => { if (!list.contains(ev.relatedTarget)) clear(); });
+  list.addEventListener('drop', async (ev) => {
+    const pl = target(ev);
+    if (!pl) return;
+    ev.preventDefault();
+    clear();
+    let ids = [];
+    try { ids = JSON.parse(ev.dataTransfer.getData(TYPE)).filter(byId); } catch { return; }
+    if (!ids.length) return;
+    if (pl.dataset.playlist) {
+      const playlist = playlists.find((p) => p.id === pl.dataset.playlist);
+      if (!playlist || !canAdd(playlist)) return;
+      const fresh = ids.filter((x) => !playlist.tracks.includes(x));
+      playlist.tracks.push(...fresh);
+      await savePlaylist(playlist);
+      toast(addedMessage(playlist, fresh.length, ids.length));
+    } else {
+      const todo = ids.filter((x) => !byId(x).liked);
+      for (const x of todo) await toggleLike(x);
+      toast(todo.length ? 'Добавлено в любимые' : 'Уже в любимых');
+    }
+    render();
+  });
+  document.addEventListener('dragend', clear);
+})();
+
+// ---------- фоновые анимации замирают, когда музыка стоит и вы давно не трогали приложение ----------
+setInterval(() => {
+  document.body.classList.toggle('idle-anim', typeof quietFor === 'function' && audio.paused && quietFor(60000));
+}, 5000);

@@ -661,3 +661,7 @@ html:not([data-theme="classic"]) .sim-card { background: #0000005c; backdrop-fil
 #duration { cursor: pointer; }
 
 #seek-tip { position: fixed; z-index: 30; padding: 3px 8px; border-radius: 6px; background: #000d; color: #fff; font-size: 12px; pointer-events: none; }
+
+#main .row mark, #queue-panel .row mark { background: none; color: var(--accent); font-weight: 800; }
+.pl.drop-target { outline: 2px solid var(--accent); outline-offset: -2px; background: #ffffff14; }
+body.idle-anim #backdrop *, body.idle-anim .blob, body.idle-anim .star, body.idle-anim .comet { animation-play-state: paused !important; }

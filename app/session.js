@@ -8,9 +8,11 @@ let resumeAt = null; // место в треке, который ещё не з�
 function saveSession() {
   if (!db || audio.src.startsWith('data:')) return; // это короткая тишина, которой iPhone «будит» плеер
   if (!current) return localStorage.removeItem(SESSION_KEY);
+  const time = audio.getAttribute('src') ? audio.currentTime || 0 : resumeAt || 0;
+  localStorage.sessionTime = JSON.stringify({ id: current, t: time });
   localStorage[SESSION_KEY] = JSON.stringify({
     current,
-    time: audio.getAttribute('src') ? audio.currentTime || 0 : resumeAt || 0,
+    time,
     context, plan, position, userQueue, loops, modeKey, played: played.slice(-50),
   });
 }
@@ -30,7 +32,9 @@ function restoreSession() {
   current = saved.current;
   const track = byId(current);
   // трек дослушан почти до конца — начинаем его заново
-  resumeAt = saved.time > (track.duration || Infinity) - 3 ? 0 : saved.time || 0;
+  let at = saved.time || 0;
+  try { const st = JSON.parse(localStorage.sessionTime || 'null'); if (st && st.id === saved.current && st.t > 0) at = st.t; } catch { /* старая запись */ }
+  resumeAt = at > (track.duration || Infinity) - 3 ? 0 : at;
   $('#time').textContent = fmt(resumeAt);
   $('#duration').textContent = fmt(track.duration);
   const part = track.duration ? resumeAt / track.duration : 0;
@@ -68,7 +72,11 @@ audio.addEventListener('timeupdate', () => {
 });
 audio.addEventListener('pause', () => { saveSession(); saveBookmark(); });
 audio.addEventListener('play', saveSession);
-setInterval(() => { if (!audio.paused) saveSession(); }, 5000);
+// раз в 5 секунд пишем только место в треке (маленькая запись), а не весь список очереди
+setInterval(() => {
+  if (audio.paused || document.hidden && !current) return;
+  if (current && audio.getAttribute('src') && !audio.src.startsWith('data:')) localStorage.sessionTime = JSON.stringify({ id: current, t: audio.currentTime || 0 });
+}, 5000);
 document.addEventListener('visibilitychange', () => { if (document.hidden) saveSession(); });
 addEventListener('pagehide', () => { saveSession(); saveBookmark(); });
 
