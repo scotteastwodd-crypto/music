@@ -102,7 +102,9 @@ input[type=range] { accent-color: var(--accent); height: 4px; }
 #seek { flex: 1; }
 #boost { justify-self: end; }
 .volume { justify-self: end; display: flex; align-items: center; gap: 8px; }
-#bass-quick { min-height: 30px; font-size: 12px; }
+.volume { flex-direction: column; align-items: stretch; gap: 4px; }
+.vol-row { display: flex; align-items: center; gap: 8px; }
+#bass-quick { min-height: 28px; font-size: 12px; }
 #collapse, #mini-line { display: none; }
 
 #menu { position: fixed; z-index: 10; background: var(--card); border-radius: 12px; padding: 6px; min-width: 230px; max-height: 70vh; overflow-y: auto; box-shadow: 0 12px 40px #000c; animation: rise .22s var(--ease); }
