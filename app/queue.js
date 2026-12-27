@@ -315,6 +315,7 @@ function queueParts() {
   const fill = () => {
     const q = queueFilter.trim().toLowerCase();
     const hit = (id) => !q || matches(id, q);
+    const qf = q;
     const mine = userQueue.filter(byId).filter(hit);
     const rest = upNext();
     const shown = q ? rest.filter(hit) : rest.slice(0, QUEUE_SHOWN);
@@ -327,6 +328,7 @@ function queueParts() {
         [remove(() => removeQueued(id)), ...handle(reorderMine)], [['Убрать из очереди', () => removeQueued(id)]]))),
       heading(`Далее из: ${contextName()}`,
         pill(`${ORDERS.find(([id]) => id === order)[1]} ▾`, (e) => { e.stopPropagation(); chooseOrder(e.currentTarget); })),
+      !qf && (mine.length + rest.length) > 0 && el('div', { className: 'sub', textContent: `Осталось: ${mine.length + rest.length} · ${durText([...mine, ...rest].reduce((sum, id) => sum + (byId(id)?.duration || 0), 0))}` }),
       shown.length
         ? el('div', { className: 'tracks' }, ...shown.map((id) => row(id, () => { position = plan.indexOf(id); play(id); },
           [remove(() => removeUpNext(id)), ...handle(reorderRest)], [['Убрать из «Далее»', () => removeUpNext(id)]])))

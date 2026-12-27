@@ -659,3 +659,5 @@ html:not([data-theme="classic"]) .sim-card { background: #0000005c; backdrop-fil
 }
 
 #duration { cursor: pointer; }
+
+#seek-tip { position: fixed; z-index: 30; padding: 3px 8px; border-radius: 6px; background: #000d; color: #fff; font-size: 12px; pointer-events: none; }

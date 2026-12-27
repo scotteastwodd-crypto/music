@@ -81,7 +81,20 @@ async function tgSharedPull(silent) {
     try {
       const res = await tgFetch(tgSharedUrl('file', `&m=${item.id}`), {}, 90000);
       if (!res.ok) throw new Error('код ' + res.status);
-      const blob = await res.blob();
+      const total = Number(item.size) || 0;
+      let blob;
+      if (res.body?.getReader && total) {
+        const reader = res.body.getReader(), parts = [];
+        let got = 0, shown = 0;
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          parts.push(value); got += value.length;
+          const pct = Math.min(99, Math.round(got / total * 100));
+          if (pct >= shown + 4) { shown = pct; toast(`Telegram: скачиваю ${files.length + 1} из ${info.items.length}: ${pct}%`); }
+        }
+        blob = new Blob(parts, { type: res.headers.get('content-type') || 'audio/mpeg' });
+      } else blob = await res.blob();
       const name = decodeURIComponent(res.headers.get('x-file-name') || '') || item.name;
       const file = new File([blob], name, { type: blob.type || 'audio/mpeg' });
       if (item.thumb) {

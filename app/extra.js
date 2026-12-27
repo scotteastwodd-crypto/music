@@ -427,6 +427,16 @@ document.addEventListener('keydown', (e) => {
     if (view.name !== 'search') go({ name: 'search' });
     return $('#main input.search')?.select();
   }
+  if ((e.ctrlKey || e.metaKey) && e.code === 'KeyA' && !e.target.closest('input, textarea, select') && !isPhone()) {
+    const ids = visibleIds();
+    if (ids.length && ['home', 'liked', 'top', 'recent', 'fresh', 'forgotten', 'playlist', 'search'].includes(view.name)) {
+      e.preventDefault();
+      if (!selecting) selecting = { target: null, ids: new Set() };
+      for (const id of ids) selecting.ids.add(id);
+      render();
+      return toast('Выбрано треков: ' + selecting.ids.size);
+    }
+  }
   if (e.key === 'Escape') {
     if (!$('#menu').hidden || document.body.classList.contains('full-player') || selecting) window.handleBack();
     else if (e.target.matches('input.search')) e.target.blur();
@@ -750,4 +760,41 @@ audio.addEventListener('play', () => {
     const saved = load()[key];
     if (saved !== undefined && saved !== slider.value) { slider.value = saved; slider.dispatchEvent(new Event('input')); toast('Громкость для этого выхода: ' + saved + '%'); }
   });
+})();
+
+
+// ---------- время под курсором на полосе перемотки (ПК) ----------
+(() => {
+  const seek = $('#seek');
+  const tip = el('div', { id: 'seek-tip', hidden: true });
+  document.body.append(tip);
+  seek.addEventListener('mousemove', (ev) => {
+    const dur = audio.duration || byId(current)?.duration;
+    if (isPhone() || !dur) return void (tip.hidden = true);
+    const r = seek.getBoundingClientRect();
+    const k = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width));
+    tip.textContent = fmt(k * dur);
+    tip.hidden = false;
+    tip.style.left = Math.max(8, Math.min(innerWidth - 60, ev.clientX - 20)) + 'px';
+    tip.style.top = (r.top - 34) + 'px';
+  });
+  seek.addEventListener('mouseleave', () => { tip.hidden = true; });
+})();
+
+// ---------- экран не гаснет в большом плеере, пока играет музыка и приложение открыто ----------
+(() => {
+  if (!navigator.wakeLock) return;
+  let lock = null;
+  const wanted = () => document.body.classList.contains('full-player') && !audio.paused && !document.hidden;
+  const sync = async () => {
+    try {
+      if (wanted() && !lock) {
+        lock = await navigator.wakeLock.request('screen');
+        lock.addEventListener('release', () => { lock = null; });
+      } else if (!wanted() && lock) { await lock.release(); lock = null; }
+    } catch { lock = null; }
+  };
+  for (const name of ['play', 'pause', 'ended', 'emptied']) audio.addEventListener(name, sync);
+  document.addEventListener('visibilitychange', sync);
+  new MutationObserver(sync).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 })();

@@ -332,6 +332,7 @@ function toggle() {
   startList(list);
 }
 
+const durText = (s) => { const m = Math.round((s || 0) / 60); return m >= 60 ? `${Math.floor(m / 60)} ч ${m % 60} мин` : `${m} мин`; };
 const fmt = (s) => Number.isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}` : '0:00';
 
 // ---------- интерфейс ----------
@@ -779,6 +780,7 @@ function homeScreen(ids) {
       forgottenTracks().length > 0 && tile('Давно не слушал', coverEl(null, '⌛', 'small top'), () => go({ name: 'forgotten' })),
       ...playlists.map((p) => Object.assign(tile(p.name, playlistCover(p), () => go({ name: 'playlist', id: p.id })), { oncontextmenu: (e) => playlistMenu(p, e) }))),
     el('h2', { textContent: 'Все треки' }),
+    ids.length > 0 && el('div', { className: 'sub', textContent: `Треков: ${ids.length} · ${durText(ids.reduce((sum, id) => sum + (byId(id)?.duration || 0), 0))}` }),
     el('div', { className: 'bar' }, addButton('accent'), syncButton(), tracks.length > 0 && pill('Выбрать', () => select(), 'check'),
       tracks.length > 8 && pill('К последним', scrollToNewest, 'down')),
     ids.length ? trackList(ids, { dates: true }) : empty('Пока пусто. Нажми «Добавить», чтобы загрузить свою музыку.'),
@@ -1163,7 +1165,7 @@ function playlistScreen(ids) {
     photo,
     el('div', {},
       el('h1', { textContent: name }),
-      el('div', { className: 'sub', textContent: `${playlist?.share ? `Общий · ${1 + Object.keys(playlist.share.people || {}).length} уч. · ` : ''}Треков: ${ids.length} · ${Math.round(total / 60)} мин` })));
+      el('div', { className: 'sub', textContent: `${playlist?.share ? `Общий · ${1 + Object.keys(playlist.share.people || {}).length} уч. · ` : ''}Треков: ${ids.length} · ${durText(total)}` })));
   hero.style.setProperty('--hue', isLiked ? 255 : [...name].reduce((h, c) => (h + c.charCodeAt(0) * 7) % 360, 0));
   return [
     hero,
