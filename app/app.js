@@ -311,7 +311,7 @@ async function play(id, list, back = false, { at = 0 } = {}) {
   if (at) audio.currentTime = at;
   applyVolume();
   measureTrack(id, file);
-  audio.play().catch(() => toast('Не получилось воспроизвести файл'));
+  audio.play().catch((e) => { if (e?.name === 'AbortError' || e?.name === 'NotAllowedError' || !audio.error) return; toast('Не получилось воспроизвести файл'); }); // AbortError — трек сменили на лету, это не ошибка
   if (resumed) toastAction(`Продолжаю с ${fmt(resumed)}`, 'С начала', () => { audio.currentTime = track.trimStart || 0; });
   continuePlaying(); // последний в списке — сразу готовим продолжение
   saveSession();
