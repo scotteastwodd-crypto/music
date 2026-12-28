@@ -96,17 +96,18 @@ async function signIn(quiet = false) {
 // Веб-версия: явные «Войти» (с выбором аккаунта) и «Выйти»
 async function webLogin() {
   token = null; tokenUntil = 0; checkedToken = null;
-  delete localStorage.googleToken; delete localStorage.googleEmail; delete localStorage.driveUser;
+  delete localStorage.googleToken; delete localStorage.googleEmail; delete localStorage.driveUser; delete localStorage.webAccount;
   pickAccount = true;
   try { await signIn(); } finally { pickAccount = false; }
   try { await checkDriveOwner(); } catch (e) { toast(e.message); }
+  if (localStorage.driveUser) localStorage.webAccount = localStorage.driveUser; // сайт запоминает, под каким аккаунтом ты вошёл сам
   toast(`Вход выполнен: ${localStorage.driveUser || localStorage.googleEmail || 'аккаунт Google'}`);
   if (typeof render === 'function') render();
 }
 function webLogout() {
   try { if (token && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(token); } catch { /* не страшно */ }
   token = null; tokenUntil = 0; checkedToken = null;
-  delete localStorage.googleToken; delete localStorage.googleEmail; delete localStorage.driveUser;
+  delete localStorage.googleToken; delete localStorage.googleEmail; delete localStorage.driveUser; delete localStorage.webAccount;
   toast('Вышел из Google на этом устройстве');
   if (typeof render === 'function') render();
 }
@@ -123,7 +124,7 @@ async function checkDriveOwner() {
   } catch { return; } // нет сети — не мешаем, дальше упрётся в обычную ошибку
   if (!email) { checkedToken = token; return; }
   localStorage.driveUser = email;
-  const want = String(typeof account === 'string' ? account : '').toLowerCase();
+  const want = String((typeof account === 'string' && account) || (!window.desktop && localStorage.webAccount) || '').toLowerCase();
   if (want && email !== want) {
     token = null;
     throw new Error(`Этот Диск принадлежит ${email}, а в плеере выбран ${want}. Загрузка остановлена: на чужой Диск ничего не отправляется. Выйди из аккаунта и войди заново под ${want}.`);
@@ -257,6 +258,7 @@ async function sync(remote = drive, progress = () => {}) {
     if (driveEmail && !trusted()) localStorage.driveTrusted = [...new Set([...(localStorage.driveTrusted || '').split(',').filter(Boolean), driveEmail])].join(',');
   } else {
     const fresh = mergedTracks.filter((t) => !t.remote && onDevice.has(t.id) && !find('audio', t.id));
+    if (!mergedTracks.length && !mergedPlaylists.length && driveEmail && !trusted()) return false; // пустой плеер на пустом чужом Диске: ничего не создаём, даже папки
     if ((fresh.length || mergedTracks.length) && driveEmail && !trusted()) {
       if (autoRun) throw new Error(`На Диске ${driveEmail} ещё нет музыки плеера. Автоматически выкладывать музыку (${mergedTracks.length} треков в плеере) не буду: нажми «Синхронизировать» и подтверди`);
       const gb = fresh.reduce((sum, t) => sum + storedSize(t), 0);
