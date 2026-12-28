@@ -267,6 +267,7 @@ async function sync(remote = drive, progress = () => {}) {
 
   // Раскладка по папкам: «Моя музыка» → папка на каждый плейлист (+ «Без плейлиста», «Обложки»). Трек лежит в папке первого плейлиста, где он есть.
   let parentFor = () => undefined;
+  let goneFolders = []; // папки удалённых плейлистов
   if (remote.folder) {
     try {
       const folders = new Map(files.filter((f) => f.appProperties?.kind === 'folder').map((f) => [f.appProperties.key, f]));
@@ -285,6 +286,7 @@ async function sync(remote = drive, progress = () => {}) {
         const dir = await ensure('pl:' + p.id, String(p.name || 'Плейлист').replace(/[\\/]/g, '-').slice(0, 100), root);
         for (const id of p.tracks) if (!ofTrack.has(id)) ofTrack.set(id, dir);
       }
+      goneFolders = [...folders.entries()].filter(([key]) => key.startsWith('pl:') && !mergedPlaylists.some((p) => 'pl:' + p.id === key)).map(([, f]) => f);
       parentFor = (kind, trackId) => (kind === 'audio' ? ofTrack.get(trackId) || none : kind === 'cover' ? covers : root);
     } catch (e) { console.warn('Папки на Диске не создались:', e); }
   }
@@ -350,6 +352,8 @@ async function sync(remote = drive, progress = () => {}) {
         if (++n % 20 === 0) progress(`Раскладываю по папкам: ${n}`);
       }
     }));
+    // плейлист удалили — его папка уходит с Диска (треки из неё уже переехали, если остались в библиотеке)
+    for (const f of goneFolders) await remote.trash(f.id).catch((e) => console.warn(e));
   }
   localStorage[deletedKey] = JSON.stringify({ ...deleted, ...deletions() });
   localStorage[baseKey()] = JSON.stringify(Object.fromEntries(mergedPlaylists
