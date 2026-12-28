@@ -173,9 +173,13 @@ async function sync(remote = drive, progress = () => {}) {
   // если library.json не читается, здесь будет ошибка и мы ничего не перезапишем
   const cloud = index ? JSON.parse(await (await remote.download(index.id)).text()) : { tracks: [], playlists: [], deleted: {} };
 
+  // пустые или битые записи (null) в облаке и на устройстве пропускаем: одна такая раньше ломала всю синхронизацию
+  const valid = (list) => (Array.isArray(list) ? list : []).filter((x) => x && x.id);
+  cloud.tracks = valid(cloud.tracks);
+  cloud.playlists = valid(cloud.playlists).map((p) => (Array.isArray(p.tracks) ? p : { ...p, tracks: [] }));
   const deleted = { ...cloud.deleted, ...deletions() };
-  const localTracks = await done(store('tracks').getAll());
-  const localPlaylists = await done(store('playlists').getAll());
+  const localTracks = valid(await done(store('tracks').getAll()));
+  const localPlaylists = valid(await done(store('playlists').getAll())).map((p) => (Array.isArray(p.tracks) ? p : { ...p, tracks: [] }));
   const mergedTracks = merge(localTracks, cloud.tracks, deleted);
   const base = JSON.parse(localStorage[baseKey()] || '{}');
   const mergedPlaylists = mergePlaylists(localPlaylists, cloud.playlists, deleted, base);
