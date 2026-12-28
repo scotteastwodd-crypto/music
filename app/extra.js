@@ -851,6 +851,7 @@ setInterval(() => {
 // ---------- красивая шкала громкости вместо надписи «Громкость N%» (стиль зависит от темы) ----------
 let volHudTimer = 0;
 function showVolume(v) {
+  return; // плашка громкости убрана по просьбе: громкость меняется без всплывающих надписей
   let hud = $('#vol-hud');
   if (!hud) {
     hud = el('div', { id: 'vol-hud', hidden: true }, el('span', { className: 'vh-icon' }), el('div', { className: 'vh-track' }, el('i', { className: 'vh-fill' })));

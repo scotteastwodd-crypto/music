@@ -779,3 +779,10 @@ html.has-titlebar #tb-title { padding-right: 150px; }
 #queue-panel .search.small { margin: 8px 16px; width: calc(100% - 32px); box-sizing: border-box; }
 #queue-panel .tracks { padding: 0 8px; }
 #queue-panel .empty { padding: 24px 16px; }
+
+/* громкость и басс: фон кнопок тонируется цветом темы, но остаётся темнее и контрастнее плашки */
+.tune select, .tune select:hover { background-color: color-mix(in srgb, var(--accent) 24%, #101016); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); color: #fff; }
+.tune select:hover { background-color: color-mix(in srgb, var(--accent) 34%, #101016); }
+.tune select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tune select option { background: #16161d; color: #fff; }
+@media (min-width: 761px) { #player .tune { background: color-mix(in srgb, var(--accent) 9%, #ffffff08); } }
