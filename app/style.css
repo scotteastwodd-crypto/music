@@ -766,3 +766,16 @@ html.has-titlebar #tb-title { padding-right: 150px; }
   .now { gap: 8px; }
   #now-add { display: none; }
 }
+
+/* громкость и басс: одна плашка, оба селектора одной ширины и ровно друг под другом; вид — от темы */
+@media (min-width: 761px) {
+  #player .tune { display: grid; grid-template-columns: 1fr; gap: 6px; width: 172px; padding: 6px; border-radius: var(--dl-radius, 14px); background: #ffffff0d; border: 1px solid var(--dl-edge, #ffffff1f); box-shadow: var(--dl-glow, none); }
+  #player .tune select { width: 100%; min-width: 0; min-height: 30px; margin: 0; border-radius: max(calc(var(--dl-radius, 14px) - 4px), 6px); }
+  html:is([data-theme="noir"], [data-theme="crows"]) #player .tune { background: #ffffff08; }
+}
+@media (min-width: 761px) and (max-width: 1100px) { #player .tune { width: 140px; } #player .tune select { width: 100%; } }
+
+/* очередь: поиск, заголовки и треки на одной линии */
+#queue-panel .search.small { margin: 8px 16px; width: calc(100% - 32px); box-sizing: border-box; }
+#queue-panel .tracks { padding: 0 8px; }
+#queue-panel .empty { padding: 24px 16px; }
