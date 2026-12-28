@@ -69,7 +69,8 @@ function eqControls() {
         select.value = 'custom';
         setEq('custom', custom);
       };
-      return el('label', { className: 'eq-band' }, value, input,
+      const live = el('i', { className: 'eq-lv' }); // живой уровень этой полосы: двигается в такт музыке
+      return el('label', { className: 'eq-band' }, value, el('span', { className: 'eq-track' }, live, input),
         el('span', { className: 'eq-freq', textContent: frequency >= 1000 ? `${frequency / 1000}к` : String(frequency) }));
     }));
   };
@@ -80,6 +81,32 @@ function eqControls() {
     draw();
   };
   draw();
+  // анимация: каждая полоса подсвечивается по реальному уровню звука на своей частоте
+  let an = null, bins = null, raf = 0, level = [];
+  const loop = () => {
+    raf = 0;
+    if (!sliders.isConnected) return;
+    const playing = !audio.paused && !document.hidden && typeof graph !== 'undefined' && graph?.clip;
+    if (playing && !an) { an = graph.context.createAnalyser(); an.fftSize = 2048; an.smoothingTimeConstant = 0.8; graph.clip.connect(an); bins = new Uint8Array(an.frequencyBinCount); }
+    if (playing) an.getByteFrequencyData(bins);
+    let any = false;
+    sliders.querySelectorAll('.eq-lv').forEach((node, i) => {
+      let v = 0;
+      if (playing) {
+        const hz = graph.context.sampleRate / 2 / bins.length, f = EQ_BANDS[i];
+        const from = Math.max(0, Math.floor(f / 1.41 / hz)), to = Math.min(bins.length - 1, Math.max(from, Math.ceil(f * 1.41 / hz)));
+        for (let b = from; b <= to; b++) v = Math.max(v, bins[b]);
+        v /= 255;
+      }
+      level[i] = Math.max(v, (level[i] || 0) - 0.04);
+      if (level[i] > 0.01) any = true;
+      node.style.transform = 'scaleY(' + level[i].toFixed(3) + ')';
+    });
+    if (playing || any) raf = setTimeout(() => { raf = requestAnimationFrame(loop); }, 30);
+  };
+  const kick = () => { if (!raf && sliders.isConnected) raf = requestAnimationFrame(loop); };
+  audio.addEventListener('play', kick);
+  setTimeout(kick, 100);
   return el('div', { className: 'eq-box' }, select, sliders,
     el('div', { className: 'sub', textContent: 'Двигай ползунки — сохранится как «Свой». Басс выше работает вместе с эквалайзером.' }));
 }

@@ -736,3 +736,11 @@ html.has-titlebar #app { height: calc(100dvh - 36px); }
 
 body:not(.full-player) #player { position: relative; overflow: hidden; }
 body:not(.full-player) #viz { opacity: .3; }
+
+/* живая анимация эквалайзера в настройках */
+.eq-track { position: relative; display: grid; place-items: center; height: 130px; width: 28px; }
+.eq-track input { position: relative; z-index: 1; background: none; }
+.eq-lv { position: absolute; bottom: 0; left: 50%; width: 12px; height: 100%; margin-left: -6px; border-radius: 6px; transform: scaleY(0); transform-origin: bottom; background: linear-gradient(to top, color-mix(in srgb, var(--accent) 25%, transparent), var(--accent)); opacity: .55; box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 50%, transparent); pointer-events: none; }
+/* убрана бегущая рамка окна и линия под верхней панелью — они выглядели грязно у кнопок окна */
+html.has-titlebar #win-frame { display: none !important; }
+html.has-titlebar #titlebar::after { display: none; }
