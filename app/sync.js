@@ -146,7 +146,7 @@ const drive = {
     do {
       const params = new URLSearchParams({
         q: 'trashed = false', pageSize: '1000', orderBy: 'createdTime',
-        fields: 'nextPageToken, files(id, size, appProperties)',
+        fields: 'nextPageToken, files(id, name, size, appProperties, parents)',
       });
       if (page) params.set('pageToken', page);
       const data = await (await call(`${API}?${params}`)).json();
@@ -156,16 +156,28 @@ const drive = {
     return files;
   },
   // Новый файл, если id не задан, иначе замена содержимого.
-  async upload(blob, name, appProperties, id) {
+  async upload(blob, name, appProperties, id, parent) {
     const start = await call(`${UPLOAD}${id ? `/${id}` : ''}?uploadType=resumable`, {
       method: id ? 'PATCH' : 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Upload-Content-Type': blob.type || 'application/octet-stream' },
-      body: JSON.stringify(id ? { appProperties } : { name, appProperties }),
+      body: JSON.stringify(id ? { appProperties } : { name, appProperties, ...(parent && { parents: [parent] }) }),
     });
     return (await call(start.headers.get('Location'), { method: 'PUT', body: blob })).json();
   },
   async download(id) {
     return (await call(`${API}/${id}?alt=media`)).blob();
+  },
+  // Папка на Диске (key — наш внутренний ключ, по нему находим её снова).
+  async folder(name, parent, key) {
+    const res = await call(API, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, mimeType: 'application/vnd.google-apps.folder', appProperties: { kind: 'folder', key }, ...(parent && { parents: [parent] }) }) });
+    return res.json();
+  },
+  async rename(id, name) {
+    await call(`${API}/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
+  },
+  async move(id, to, from) {
+    await call(`${API}/${id}?addParents=${to}${from ? `&removeParents=${from}` : ''}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{}' });
   },
   async trash(id) {
     await call(`${API}/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{"trashed":true}' });
@@ -253,6 +265,30 @@ async function sync(remote = drive, progress = () => {}) {
     }
   }
 
+  // Раскладка по папкам: «Моя музыка» → папка на каждый плейлист (+ «Без плейлиста», «Обложки»). Трек лежит в папке первого плейлиста, где он есть.
+  let parentFor = () => undefined;
+  if (remote.folder) {
+    try {
+      const folders = new Map(files.filter((f) => f.appProperties?.kind === 'folder').map((f) => [f.appProperties.key, f]));
+      const ensure = async (key, name, parent) => {
+        let f = folders.get(key);
+        if (!f) { f = await remote.folder(name, parent, key); folders.set(key, { ...f, name, parents: parent ? [parent] : [] }); }
+        else if (f.name !== name) { await remote.rename(f.id, name); f.name = name; }
+        return f.id;
+      };
+      const root = await ensure('root', 'Моя музыка');
+      const none = await ensure('none', 'Без плейлиста', root);
+      const covers = await ensure('covers', 'Обложки', root);
+      const ofTrack = new Map();
+      for (const p of mergedPlaylists) {
+        if (!p.tracks?.some((id) => !ofTrack.has(id))) continue;
+        const dir = await ensure('pl:' + p.id, String(p.name || 'Плейлист').replace(/[\\/]/g, '-').slice(0, 100), root);
+        for (const id of p.tracks) if (!ofTrack.has(id)) ofTrack.set(id, dir);
+      }
+      parentFor = (kind, trackId) => (kind === 'audio' ? ofTrack.get(trackId) || none : kind === 'cover' ? covers : root);
+    } catch (e) { console.warn('Папки на Диске не создались:', e); }
+  }
+
   for (const [i, track] of mergedTracks.entries()) {
     const local = localTracks.find((t) => t.id === track.id);
     const { cover: ignored, coverHave: mine, ...info } = track;
@@ -261,7 +297,7 @@ async function sync(remote = drive, progress = () => {}) {
     // загружаем новое и то, что сжали уже после загрузки
     if (file && !track.remote && (!audio || (track.compressed && file.size === track.storedSize && Number(audio.size) !== file.size))) {
       progress(`Загружаю на Диск ${i + 1} из ${mergedTracks.length}: ${track.title}`);
-      await remote.upload(file, track.title, { kind: 'audio', trackId: track.id }, audio?.id);
+      await remote.upload(file, track.title, { kind: 'audio', trackId: track.id }, audio?.id, parentFor('audio', track.id));
     }
     // какая версия обложки нужна, какая лежит здесь и какая на Диске (у старых треков версии нет — это «0»)
     let cover = local?.cover || null;
@@ -270,7 +306,7 @@ async function sync(remote = drive, progress = () => {}) {
     const remoteCover = find('cover', track.id);
     const remoteVersion = remoteCover ? String(remoteCover.appProperties?.version || 0) : '';
     if (cover && !track.remote && have === wanted && remoteVersion !== wanted) {
-      await remote.upload(cover, `обложка ${track.title}`, { kind: 'cover', trackId: track.id, version: wanted }, remoteCover?.id);
+      await remote.upload(cover, `обложка ${track.title}`, { kind: 'cover', trackId: track.id, version: wanted }, remoteCover?.id, parentFor('cover'));
     } else if (remoteCover && remoteVersion === wanted && have !== wanted) {
       cover = await remote.download(remoteCover.id);
       have = wanted;
@@ -299,7 +335,21 @@ async function sync(remote = drive, progress = () => {}) {
     deleted,
   };
   if (!index || JSON.stringify(library) !== JSON.stringify(cloud)) {
-    await remote.upload(new Blob([JSON.stringify(library)], { type: 'application/json' }), 'library.json', { kind: 'library' }, index?.id);
+    await remote.upload(new Blob([JSON.stringify(library)], { type: 'application/json' }), 'library.json', { kind: 'library' }, index?.id, parentFor('library'));
+  }
+  // старые файлы, что лежат россыпью или не в своей папке, переносим
+  if (remote.move) {
+    const queue = files.filter((f) => ['audio', 'cover', 'library'].includes(f.appProperties?.kind))
+      .map((f) => [f, parentFor(f.appProperties.kind, f.appProperties.trackId)])
+      .filter(([f, want]) => want && f.parents?.[0] !== want);
+    let n = 0;
+    await Promise.all(Array.from({ length: 4 }, async () => {
+      for (let item; (item = queue.shift());) {
+        const [f, want] = item;
+        try { await remote.move(f.id, want, f.parents?.[0]); } catch (e) { console.warn('Не перенёсся файл', e); }
+        if (++n % 20 === 0) progress(`Раскладываю по папкам: ${n}`);
+      }
+    }));
   }
   localStorage[deletedKey] = JSON.stringify({ ...deleted, ...deletions() });
   localStorage[baseKey()] = JSON.stringify(Object.fromEntries(mergedPlaylists
@@ -338,7 +388,7 @@ async function withDrive(work) {
 }
 
 // ---------- уборка на Диске ----------
-const ownFiles = async () => (await drive.list()).filter((f) => ['audio', 'cover', 'library'].includes(f.appProperties?.kind));
+const ownFiles = async () => (await drive.list()).filter((f) => ['audio', 'cover', 'library', 'folder'].includes(f.appProperties?.kind));
 
 // Диск хранит прошлые версии файла после каждой перезаписи: файл в 2,7 МБ занимает 5,4 МБ. Оставляем только последнюю.
 async function cleanOldRevisions(progress = () => {}) {
