@@ -733,3 +733,6 @@ html[data-theme="noir"].has-titlebar #win-frame, html[data-theme="crows"].has-ti
 html[data-theme="neon"].has-titlebar #win-frame { filter: drop-shadow(0 0 6px var(--accent)); }
 body.idle-anim #win-frame, body.idle-anim #titlebar::after { animation-play-state: paused; }
 html.has-titlebar #app { height: calc(100dvh - 36px); }
+
+body:not(.full-player) #player { position: relative; overflow: hidden; }
+body:not(.full-player) #viz { opacity: .3; }
