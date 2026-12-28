@@ -1181,7 +1181,7 @@ function settingsScreen() {
     section('Если что-то не работает', el('div', { className: 'bar' }, pill('Диагностика', () => go({ name: 'diag' }))), el('div', { className: 'sub', textContent: 'Проверит интернет, бота, вход в Google и память, скажет, что сломалось, и подскажет, как исправить.' })),
     section('Сжатие новых треков', ...qualityControls(),
       el('div', { className: 'sub', textContent: before > now ? `Сжатие сэкономило ${size(before - now)}` : 'Новые треки сжимаются при добавлении' })),
-    isAndroidApp() && section('Приложение', updateButton(), pill(`Проверить обновление (сейчас ${APP_VERSION})`, () => checkUpdate(true))),
+    (isAndroidApp() || isDesktopApp()) && section('Приложение', updateButton(), pill(`Проверить обновление (сейчас ${APP_VERSION})`, () => checkUpdate(true))),
   ];
 }
 
@@ -1688,7 +1688,7 @@ document.addEventListener('drop', (e) => {
     restoreSession();
     render();
     showAccountButton();
-    if (isAndroidApp()) checkUpdate();
+    if (isAndroidApp() || isDesktopApp()) checkUpdate();
     if (isAndroidApp()) setTimeout(() => window.takeSharedFiles(), 600); // открыли приложение через «Поделиться»
     if (window.desktop && sessionStorage.syncAfterSwitch) {
       sessionStorage.syncAfterSwitch = '';
