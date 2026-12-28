@@ -28,17 +28,21 @@ function startScene(name, holder) {
   addEventListener('resize', resize);
   const phone = matchMedia('(max-width: 760px)');
   let frame, last = performance.now();
+  let cost = 8; // сколько мс занимает рисование кадра (сглаженно): лёгкие сцены рисуем на каждом кадре экрана, тяжёлые реже
   const loop = (now) => {
     frame = requestAnimationFrame(loop);
     if (document.hidden) { last = now; return; } // свёрнуто или в трее — вообще не рисуем
     // ~30 кадров; на телефоне 24, а если ничего не трогали больше минуты и музыка на паузе — 8 (экономим батарею)
     const resting = typeof quietFor === 'function' && audio.paused && quietFor(60000);
-    if (now - last < (resting ? 125 : phone.matches ? 42 : 32)) return;
+    const gap = resting ? 125 : Math.min(phone.matches ? 50 : 33, Math.max(15, cost * 2.2));
+    if (now - last < gap - 3) return; // 3 мс запаса, чтобы кадр не пропадал из-за дрожания таймера
     if (!document.hasFocus() && now - last < 250) return; // окно не в фокусе — почти не рисуем
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
     draw.setTransform(scale, 0, 0, scale, 0, 0);
+    const t0 = performance.now();
     scene.draw(draw, width, height, now / 1000, dt);
+    cost = cost * 0.9 + (performance.now() - t0) * 0.1;
   };
   frame = requestAnimationFrame(loop);
   sceneRun = () => { cancelAnimationFrame(frame); removeEventListener('resize', resize); canvas.remove(); };
