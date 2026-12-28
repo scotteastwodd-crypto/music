@@ -59,6 +59,15 @@ async function runChecks() {
       const r = await fetch(tgSharedUrl('status'), { cache: 'no-store' });
       const j = await r.json();
       add(r.ok, 'Бот Telegram', r.ok ? (j.paired ? 'Работает, Telegram подключён.' : 'Бот работает, но Telegram не подключён к плееру.') : 'Бот ответил ошибкой.', j.paired ? null : { text: 'Нажми «Подключить Telegram» и «Старт» в боте.', label: 'Открыть', run: () => go({ name: 'telegram' }) });
+      const hs = j.health;
+      if (hs && Date.now() - hs.at < 6 * 3600e3) {
+        const l = hs.link || {};
+        if (l.token === 'bad') add(false, 'Токен бота', 'Telegram не принимает токен бота (его мог сбросить @BotFather).', { text: '@BotFather → /mybots → твой бот → API Token. Потом запусти «ввести токен.cmd» в папке telegram-bot и вставь новый токен.' });
+        else if (l.hook === 'bad') add(false, 'Связь бота с Telegram', 'Бот не получает сообщения: ' + (l.note || 'адрес не задан') + '.', { text: 'Запусти «выложить бота.cmd» в папке telegram-bot и открой адрес бота с «/setup/» и секретом из webhook-secret.txt.' });
+        else if (l.hook === 'healed') add(true, 'Связь бота с Telegram', 'Слетала (' + (l.note || 'причина неизвестна') + '), бот переподключился сам.');
+        const down = (hs.sources || []).filter((x) => !x.ok).map((x) => x.name);
+        if (down.length) add(false, 'Источники музыки у бота', 'Не отвечают: ' + down.join(', ') + '.', { text: down.includes('SoundCloud') ? 'Бот сам получит новый ключ при следующем запросе. Если через час не починится, напиши Claude: «бот не ищет».' : 'Обычно временно: основной поиск работает.' });
+      }
     } catch { add(false, 'Бот Telegram', 'Бот не отвечает.', { text: 'Проверь интернет. Если интернет есть, сервер бота временно недоступен: повтори позже.' }); }
   }
   // Google
@@ -68,6 +77,36 @@ async function runChecks() {
   } catch { /* нет входа: не ошибка */ }
   // загрузчик
   try { if (typeof DLX !== 'undefined') { const ok = await DLX.available(); add(!!ok, 'Загрузчик', ok ? 'Установлен.' : 'Не найден.', ok ? null : { text: 'В этой версии приложения загрузчика нет (например, в сборке для друзей). Скачивание доступно в версии для ПК или в APK.' }); } } catch { /* не критично */ }
+  // база данных (там вся музыка): пробная запись и чтение
+  try {
+    const ok = await new Promise((resolve) => {
+      const rq = indexedDB.open('mm-probe', 1);
+      rq.onupgradeneeded = () => rq.result.createObjectStore('p');
+      rq.onerror = () => resolve(false);
+      rq.onsuccess = () => {
+        const d = rq.result, tx = d.transaction('p', 'readwrite');
+        tx.objectStore('p').put(1, 'k');
+        tx.oncomplete = () => { d.close(); indexedDB.deleteDatabase('mm-probe'); resolve(true); };
+        tx.onerror = tx.onabort = () => { d.close(); resolve(false); };
+      };
+    });
+    add(ok, 'База данных', ok ? 'Читает и пишет.' : 'Не получилось записать в хранилище браузера.', ok ? null : { text: 'Закрой и открой приложение. Если не помогло: освободи память телефона/диска (хранилище переполнено или закрыто режимом «Инкогнито»).', label: 'Перезапустить', run: () => location.reload() });
+  } catch { add(false, 'База данных', 'Хранилище недоступно.', { text: 'Открой приложение не в режиме «Инкогнито» и не в приватной вкладке.' }); }
+  // звук: после звонка или чужого видео система может его приостановить
+  if (typeof graph !== 'undefined' && graph && graph.context) {
+    const run = graph.context.state === 'running' || audio.paused;
+    add(run, 'Звуковой движок', run ? 'Работает.' : 'Приостановлен системой, звука не будет.', run ? null : { text: 'Нажми кнопку: звук включится снова.', label: 'Включить звук', run: async () => { await graph.context.resume(); render(); toast('Звук включён'); } });
+  }
+  // версия программы
+  try {
+    const rel = await (await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { cache: 'no-store' })).json();
+    const latest = String(rel.tag_name || '').replace(/^v/i, '');
+    if (latest && isNewer(latest, APP_VERSION)) {
+      add(false, 'Версия программы', `Есть новая версия ${latest}, у тебя ${APP_VERSION}. Старая может не знать про новые исправления.`, isAndroidApp()
+        ? { text: 'Нажми кнопку: скачается обновление, потом открой файл и подтверди установку.', label: 'Обновить', run: () => { const apk = (rel.assets || []).find((a) => /\.apk$/i.test(a.name)); window.open(apk ? apk.browser_download_url : rel.html_url, '_blank'); } }
+        : { text: 'Нажми кнопку: страница перезагрузится с последней версией (для программы на ПК скачай новую с сайта).', label: 'Обновить', run: async () => { try { for (const k of await caches.keys()) await caches.delete(k); for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); } catch { /* не критично */ } location.reload(); } });
+    } else add(true, 'Версия программы', `Последняя: ${APP_VERSION}.`);
+  } catch { /* нет связи с GitHub: не критично, «Интернет» уже показан */ }
   return rows;
 }
 
@@ -82,6 +121,12 @@ function diagScreen() {
       r.fix?.run && el('div', { className: 'bar' }, pill(r.fix.label || 'Исправить', r.fix.run)))));
     const bad = rows.filter((r) => !r.ok).length;
     list.append(el('div', { className: 'sub', style: 'padding:12px 16px', textContent: bad ? `Нужно внимания: ${bad}.` : 'Всё в порядке.' }));
+    // всё, что программа умеет починить сама, одной кнопкой
+    const fixable = rows.filter((r) => !r.ok && r.fix?.run);
+    if (fixable.length > 1) list.append(el('div', { className: 'bar' }, pill('Исправить всё, что можно', async () => {
+      for (const r of fixable) { try { await r.fix.run(); } catch (e) { console.warn(e); } }
+      toast('Готово. Проверяю ещё раз'); draw();
+    })));
   };
   draw();
   return [
@@ -146,6 +191,7 @@ const CHANGELOG = {
   '1.95': ['Красивые заглушки для пустых мест с кнопкой; скелетон при запуске; полосы прокрутки и слайдеры перемотки и громкости в цвет темы; уведомления в стиле темы со значком и полоской времени'],
   '1.96': ['Сабвуфер в настройках (раздел «Звук»): отдельная чистая полоса глубокого баса ниже 80 Гц, три уровня, без искажений середины и верха'],
   '1.97': ['Перепроверка всех обложек с каталогом (свои, выбранные вручную, не трогает); проверка треков теперь находит версии с цензурой и заменяет их оригиналом без цензуры'],
+  '1.98': ['Диагностика проверяет больше: базу данных, звуковой движок, версию программы и связь бота с Telegram, и кнопкой «Исправить всё» чинит что может; бот сам переподключается к Telegram, если связь слетела, а если не может, пишет причину и что делать; «Осталось» в очереди стоит в одну линию с заголовками'],
   '1.83': ['Свайп влево и вправо по плееру (мини и большому) надёжнее переключает треки'],
   '1.82': ['Время под курсором на полосе перемотки (ПК); Ctrl+A выбирает все треки; длительность списков в часах; в очереди видно, сколько осталось играть; проценты при скачивании из Telegram; в большом плеере экран не гаснет, пока играет музыка'],
   '1.81': ['В меню трека: «Скопировать Артист — Название»; в большом плеере обложка едет за пальцем, свайп по экрану листает треки; место в треке сохраняется каждые 5 секунд; продолжить с другого устройства предлагается быстрее'],
@@ -198,3 +244,11 @@ setTimeout(() => {
     }
   } catch { /* не критично */ }
 }, 4000);
+
+// Самолечение без вопросов: просим браузер не стирать данные и будим звук после паузы системы.
+setTimeout(async () => {
+  try { if (navigator.storage?.persisted && !(await navigator.storage.persisted())) await navigator.storage.persist(); } catch { /* не критично */ }
+}, 4000);
+document.addEventListener('visibilitychange', () => {
+  try { if (!document.hidden && typeof graph !== 'undefined' && graph?.context && graph.context.state === 'suspended' && !audio.paused) graph.context.resume().catch(() => {}); } catch { /* не критично */ }
+});
