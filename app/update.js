@@ -2,7 +2,7 @@
 // Обновление приложения на Android: сравнивает свою версию с последним релизом на GitHub.
 // APK скачивается обычным браузером, а установку подтверждает сам пользователь.
 
-const APP_VERSION = '1.90';
+const APP_VERSION = '1.91';
 const REPO = 'scotteastwodd-crypto/music';
 let newVersion = null; // { version, url }
 

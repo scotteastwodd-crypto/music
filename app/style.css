@@ -746,3 +746,23 @@ body:not(.full-player) #viz { opacity: .3; }
 .tb-logo { width: 20px; height: 20px; border-radius: 5px; flex: none; box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 50%, transparent); }
 html.has-titlebar #titlebar { padding-right: 0; }
 html.has-titlebar #tb-title { padding-right: 150px; }
+
+/* выравнивание: строка «Треков: N · время» под заголовком, значения статистики без переноса, одинаковый шрифт у подборов громкости и басса */
+#main > .sub:not(.hint) { padding: 0 24px; }
+.stat b { white-space: nowrap; }
+#boost, #bass-quick { font-size: 13px; }
+@media (max-width: 760px) {
+  #main > .sub:not(.hint) { padding: 0 16px; }
+  body.full-player .tune #boost, body.full-player .tune #bass-quick { font-size: 14px; }
+}
+
+/* средние окна (планшет, узкое окно ПК): нижняя панель не слипается */
+@media (min-width: 761px) and (max-width: 1100px) {
+  #player { grid-template-columns: minmax(0, 1fr) minmax(230px, 1.3fr) auto auto auto; gap: 10px; }
+  #player .tune select { width: 122px; font-size: 12px; }
+  .volume input { width: 90px; }
+  #mute { display: none; }
+  .extra { gap: 0; }
+  .now { gap: 8px; }
+  #now-add { display: none; }
+}
