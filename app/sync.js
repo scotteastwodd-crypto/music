@@ -16,6 +16,7 @@ const loadScript = (src) => new Promise((ok, fail) => {
 });
 
 const signedIn = () => token && Date.now() < tokenUntil;
+let pickAccount = false; // в веб-версии: показать окно выбора аккаунта, а не входить в запомненный
 
 // На сайте пропуск Google живёт час: держим его, чтобы не входить заново после каждого перезапуска.
 const keepToken = () => { localStorage.googleToken = JSON.stringify({ token, tokenUntil }); rememberEmail(); };
@@ -54,8 +55,9 @@ function redirectToGoogle(silent = false) {
   const params = new URLSearchParams({
     client_id: CONFIG.clientId, response_type: 'token', state, include_granted_scopes: 'true',
     scope: 'https://www.googleapis.com/auth/drive.file', redirect_uri: location.origin + location.pathname,
-    ...(localStorage.googleEmail && { login_hint: localStorage.googleEmail }),
+    ...(localStorage.googleEmail && !pickAccount && { login_hint: localStorage.googleEmail }),
     ...(silent && { prompt: 'none' }),
+    ...(pickAccount && { prompt: 'select_account' }),
   });
   location.href = `https://accounts.google.com/o/oauth2/v2/auth?${params}`;
   return new Promise(() => {}); // страница сейчас уйдёт на Google
@@ -86,8 +88,26 @@ async function signIn(quiet = false) {
         ok();
       },
       error_callback: () => fail(new Error('Окно входа закрыто или заблокировано')),
-    }).requestAccessToken();
+    }).requestAccessToken(pickAccount ? { prompt: 'select_account' } : {});
   });
+}
+
+// Веб-версия: явные «Войти» (с выбором аккаунта) и «Выйти»
+async function webLogin() {
+  token = null; tokenUntil = 0; checkedToken = null;
+  delete localStorage.googleToken; delete localStorage.googleEmail; delete localStorage.driveUser;
+  pickAccount = true;
+  try { await signIn(); } finally { pickAccount = false; }
+  try { await checkDriveOwner(); } catch (e) { toast(e.message); }
+  toast(`Вход выполнен: ${localStorage.driveUser || localStorage.googleEmail || 'аккаунт Google'}`);
+  if (typeof render === 'function') render();
+}
+function webLogout() {
+  try { if (token && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(token); } catch { /* не страшно */ }
+  token = null; tokenUntil = 0; checkedToken = null;
+  delete localStorage.googleToken; delete localStorage.googleEmail; delete localStorage.driveUser;
+  toast('Вышел из Google на этом устройстве');
+  if (typeof render === 'function') render();
 }
 
 // ---------- запросы к Диску ----------

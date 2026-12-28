@@ -894,7 +894,7 @@ if (window.desktop && !document.documentElement.classList.contains('android')) {
 (() => {
   const main = $('#main');
   const state = () => { try { return JSON.parse(localStorage.setOpen || '{}'); } catch { return {}; } };
-  const DEFAULT_OPEN = ['Музыка', 'Тема', 'Вид'];
+  const DEFAULT_OPEN = ['Аккаунт Google', 'Музыка', 'Тема', 'Вид'];
   const isOpen = (title) => { const s = state(); return title in s ? s[title] : DEFAULT_OPEN.includes(title); };
   const enhance = () => {
     if (view.name !== 'settings' || main.querySelector('.set-search')) return;
