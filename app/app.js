@@ -1706,6 +1706,7 @@ document.addEventListener('drop', (e) => {
       syncNow();
     } else {
       scheduleSync(1500);
+      setTimeout(() => repairCovers().catch((e) => console.warn(e)), 5000);
       setTimeout(renewLoginQuietly, 2500); // iPhone: продлеваем вход, пока музыка не играет
     }
   } catch (e) {

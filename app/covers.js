@@ -286,3 +286,29 @@ async function pickCover(id) {
   document.body.append(dialog);
   dialog.showModal();
 }
+
+// В базе обложка может числиться, а её файл — не читаться (база пострадала после сбоя): плитка тогда пустая, без «♪».
+// Такие обложки сбрасываем: следующая синхронизация скачает их с Диска, остальное найдёт «Найти недостающие обложки».
+async function repairCovers() {
+  const broken = [];
+  const queue = tracks.filter((t) => t.cover);
+  await Promise.all(Array.from({ length: 6 }, async () => {
+    for (let t; (t = queue.shift());) {
+      try {
+        const ok = t.cover.size > 0 && (await t.cover.slice(0, 16).arrayBuffer()).byteLength > 0;
+        if (!ok) throw new Error('пустой файл');
+      } catch { broken.push(t); }
+      await new Promise((r) => setTimeout(r, 0)); // не занимаем экран
+    }
+  }));
+  if (!broken.length) return 0;
+  for (const t of broken) {
+    covers.delete(t.id);
+    t.cover = null;
+    t.coverHave = '';
+    await saveTrack(t);
+  }
+  render();
+  toast(`Обложки, которые не читались, сброшены: ${broken.length}. Синхронизация скачает их с Диска`);
+  return broken.length;
+}
