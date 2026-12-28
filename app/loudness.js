@@ -129,7 +129,8 @@ function subStages(context) {
   return { subIn: input, subOut: output, subLow: low };
 }
 
-// Страховка на самом выходе: сумма никогда не превысит потолок
+// Страховка на самом выходе: сумма никогда не превысит потолок. Включается только вместе с сабвуфером,
+// без него звук идёт напрямую: лишний компрессор на слабых телефонах даёт шипение и треск.
 function outputGuard(context) {
   const master = context.createGain();
   const guard = context.createDynamicsCompressor();
@@ -138,8 +139,10 @@ function outputGuard(context) {
   guard.ratio.value = 20;
   guard.attack.value = 0.002;
   guard.release.value = 0.1;
-  master.connect(guard).connect(context.destination);
-  return master;
+  guard.connect(context.destination);
+  const route = (on) => { master.disconnect(); if (on) master.connect(guard); else master.connect(context.destination); };
+  route(!!sub);
+  return { master, route };
 }
 
 function setSub(g, at) {
@@ -148,6 +151,7 @@ function setSub(g, at) {
     if (sub) { g.limiter.disconnect(g.trim); g.limiter.connect(g.subIn); }
     else { g.limiter.disconnect(g.subIn); g.limiter.connect(g.trim); }
     g.subOn = !!sub;
+    g.route(g.subOn);
   }
 }
 
@@ -173,7 +177,7 @@ function setBass({ trim, low, clip }, at) {
 }
 
 function buildGraph() {
-  const context = new AudioContext();
+  const context = new AudioContext({ latencyHint: 'playback' }); // большие буферы: на слабых телефонах меньше треска
   const gain = context.createGain();
   const { trim, low, clip } = bassStages(context);
   const mix = context.createGain(); // сюда приходят и этот трек, и уходящий при плавном переходе
@@ -188,14 +192,14 @@ function buildGraph() {
   const eq = eqFilters(context);
   context.createMediaElementSource(audio).connect(fade).connect(gain).connect(mix);
   const { subIn, subOut, subLow } = subStages(context);
-  const master = outputGuard(context);
+  const { master, route } = outputGuard(context);
   eq.reduce((from, filter) => from.connect(filter), mix).connect(limiter);
   subOut.connect(trim); // после сабвуфера звук идёт дальше тем же путём, что и без него
   trim.connect(low).connect(clip).connect(master);
   if (sub) limiter.connect(subIn); else limiter.connect(trim);
   // после звонка или чужого видео система может приостановить звук: просыпаемся вместе с плеером
   context.onstatechange = () => { if (context.state !== 'running' && !audio.paused) context.resume().catch(() => {}); };
-  graph = { context, gain, mix, trim, low, clip, fade, eq, total: 1, limiter, subIn, subLow, subOn: !!sub };
+  graph = { context, gain, mix, trim, low, clip, fade, eq, total: 1, limiter, subIn, subLow, subOn: !!sub, route };
 }
 
 // Уровень громкости трека: считаем один раз и запоминаем (он синхронизируется на другие устройства).

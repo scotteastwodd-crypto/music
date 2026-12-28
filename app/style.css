@@ -873,5 +873,3 @@ html.scaled #app { height: calc(100dvh / var(--ui-zoom)); }
 
 /* очередь: «Осталось» стоит в одну линию с заголовками и треками */
 .queue-lists > .sub { padding: 0 16px 6px; margin: 0; box-sizing: border-box; }
-/* список режима эквалайзера на всю ширину, как остальные выпадающие списки раздела «Звук» */
-@media (max-width: 760px) { .eq-box > select { width: 100%; justify-self: stretch; max-width: 100%; } }
