@@ -821,3 +821,52 @@ html.scaled #app { height: calc(100dvh / var(--ui-zoom)); }
 
 /* ---------- плавная смена темы ---------- */
 ::view-transition-group(root) { animation-duration: .5s; }
+
+
+/* ---------- пустые места ---------- */
+.empty { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; padding: 36px 24px; color: var(--muted); }
+.empty-ico { font-size: 38px; width: 76px; height: 76px; display: grid; place-items: center; border-radius: 50%; background: color-mix(in srgb, var(--accent) 14%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); }
+.empty-text { max-width: 420px; line-height: 1.45; }
+.empty .sub { white-space: normal; max-width: 360px; }
+#queue-panel .empty { padding: 24px 16px; }
+#queue-panel .empty-ico { width: 56px; height: 56px; font-size: 28px; }
+
+/* ---------- скелетон при запуске ---------- */
+.skel { padding: 22px 24px; display: grid; gap: 18px; }
+.skel i { display: block; border-radius: 10px; background: linear-gradient(100deg, var(--card) 30%, var(--hover) 50%, var(--card) 70%) 0 0 / 300% 100%; animation: skel 1.4s linear infinite; }
+.sk-h { height: 34px; width: 55%; }
+.sk-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
+.sk-cards i { height: 60px; }
+.sk-rows { display: grid; gap: 10px; }
+.sk-rows i { height: 52px; }
+@keyframes skel { to { background-position: -300% 0; } }
+@media (max-width: 760px) { .skel { padding: 18px 16px; } .sk-cards { grid-template-columns: 1fr 1fr; } }
+
+/* ---------- полосы прокрутки в цвет темы ---------- */
+@media (hover: hover) and (pointer: fine) {
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--accent) 38%, #ffffff14); border-radius: 99px; border: 2px solid transparent; background-clip: content-box; }
+  ::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--accent) 70%, #ffffff14); background-clip: content-box; }
+  ::-webkit-scrollbar-corner { background: transparent; }
+}
+
+/* ---------- слайдеры: перемотка и громкость ---------- */
+#seek, #volume { -webkit-appearance: none; appearance: none; height: 18px; background: none; cursor: pointer; --fillimg: var(--dl-fill, linear-gradient(90deg, var(--accent), var(--accent))); }
+#seek::-webkit-slider-runnable-track, #volume::-webkit-slider-runnable-track { height: 6px; border-radius: 99px; background: var(--fillimg) 0 0 / var(--p, 0%) 100% no-repeat, #ffffff26; }
+#seek::-webkit-slider-thumb, #volume::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; margin-top: -4px; border-radius: 50%; background: #fff; border: 0; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent), 0 0 12px color-mix(in srgb, var(--accent) 70%, transparent); transition: transform .15s var(--ease); }
+#seek:hover::-webkit-slider-thumb, #volume:hover::-webkit-slider-thumb, #seek:active::-webkit-slider-thumb, #volume:active::-webkit-slider-thumb { transform: scale(1.25); }
+@media (hover: none) { #seek::-webkit-slider-thumb { width: 16px; height: 16px; margin-top: -5px; } }
+
+/* ---------- уведомления: тёмное стекло, цветная полоска, значок и полоска времени ---------- */
+#toast { display: flex; align-items: center; gap: 12px; padding: 12px 18px 14px 16px; border-radius: var(--dl-radius, 14px); background: #0b0b10ee; color: #fff; border: 1px solid var(--dl-edge, #ffffff26); box-shadow: var(--dl-glow, 0 10px 34px #000a); backdrop-filter: blur(12px); overflow: hidden; --tc: var(--accent); }
+#toast::before { content: "♪"; flex: none; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; font-size: 14px; font-weight: 800; color: #0b0b10; background: var(--tc); }
+#toast.ok { --tc: #3ddc84; }
+#toast.ok::before { content: "✓"; }
+#toast.bad { --tc: #ff6a6f; }
+#toast.bad::before { content: "!"; }
+#toast::after { content: ""; position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: var(--tc); transform-origin: left; }
+#toast.tick::after { animation: toast-life var(--ms, 3s) linear forwards; }
+@keyframes toast-life { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+#toast button { background: var(--tc); color: #0b0b10; }
+#toast[hidden] { display: none; }

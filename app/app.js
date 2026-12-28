@@ -783,7 +783,14 @@ function sortPlaylist(p, anchor) {
   ], anchor);
 }
 
-const empty = (text) => el('div', { className: 'empty', textContent: text });
+// Пустые места: значок, текст и, где есть что предложить, кнопка действия
+const empty = (text) => {
+  const icon = /очеред|играет/i.test(text) ? '🎧' : /не найдено|такого нет/i.test(text) ? '🔍' : /скачано/i.test(text) ? '⬇️' : '🎵';
+  const add = /^Пока пусто/.test(text);
+  return el('div', { className: 'empty' }, el('div', { className: 'empty-ico', textContent: icon }), el('div', { className: 'empty-text', textContent: text.replace(/\s*Нажми «Добавить», чтобы загрузить свою музыку\./, '') || text }),
+    add && el('button', { className: 'pill accent', textContent: '＋ Добавить музыку', onclick: () => $('#file-input').click() }),
+    add && el('div', { className: 'sub', textContent: 'Или перешли треки боту в Telegram: они появятся здесь сами.' }));
+};
 
 function avatar() {
   return el('button', { className: 'avatar', title: 'Аккаунт и настройки', textContent: account ? account[0].toUpperCase() : '☺', onclick: () => go({ name: 'settings' }) });
@@ -1559,10 +1566,14 @@ function trackMenu(id, anchor, extras = []) {
 
 let toastTimer;
 function toast(text) {
-  $('#toast').textContent = text;
-  $('#toast').hidden = false;
+  const box = $('#toast'), ms = Math.max(3000, text.length * 90);
+  box.textContent = text;
+  box.className = /не удалось|не получилось|ошибк|не работает|нет доступа|не найден/i.test(text) ? 'bad' : /добавлен|готов|сохранён|сохранена|скопирован|в любимых|включён|убрано|удалён|обновлен/i.test(text) ? 'ok' : '';
+  box.style.setProperty('--ms', ms + 'ms');
+  box.hidden = false;
+  void box.offsetWidth; box.classList.add('tick'); // полоска времени начинается заново
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { $('#toast').hidden = true; }, Math.max(3000, text.length * 90));
+  toastTimer = setTimeout(() => { box.hidden = true; }, ms);
 }
 
 // ---------- события ----------

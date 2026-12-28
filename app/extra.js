@@ -271,6 +271,7 @@ function searchResults(input, fill) {
 function toastAction(text, label, run, ms = 7000) {
   toast(text);
   $('#toast').append(el('button', { textContent: label, onclick: (e) => { e.stopPropagation(); $('#toast').hidden = true; run(); } }));
+  $('#toast').style.setProperty('--ms', ms + 'ms');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { $('#toast').hidden = true; }, ms);
 }
@@ -992,4 +993,16 @@ addEventListener('resize', () => { const c = localStorage.compact === 'on' && !i
     if (!ready || !document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) return original();
     document.startViewTransition(() => { original(); });
   };
+})();
+
+
+// ---------- слайдеры: заливка до ползунка (цвет — из темы) ----------
+(() => {
+  const seek = $('#seek'), vol = $('#volume');
+  const fill = (input) => { const max = Number(input.max) || 100, min = Number(input.min) || 0; input.style.setProperty('--p', (((Number(input.value) - min) / ((max - min) || 1)) * 100).toFixed(1) + '%'); };
+  for (const input of [seek, vol]) { input.addEventListener('input', () => fill(input)); fill(input); }
+  audio.addEventListener('timeupdate', () => { if (!document.hidden) fill(seek); });
+  for (const ev of ['loadedmetadata', 'emptied', 'seeked', 'volumechange']) audio.addEventListener(ev, () => { fill(seek); fill(vol); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { fill(seek); fill(vol); } });
+  setTimeout(() => { fill(seek); fill(vol); }, 600);
 })();
