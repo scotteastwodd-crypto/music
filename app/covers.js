@@ -195,7 +195,14 @@ async function pictureHash(blob) {
   const g = (i) => d[i * 4] * 0.3 + d[i * 4 + 1] * 0.59 + d[i * 4 + 2] * 0.11;
   const bits = [];
   for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) bits.push(g(y * 9 + x) > g(y * 9 + x + 1) ? 1 : 0);
-  return bits;
+  return { bits, px: Array.from(d) }; // форма по яркости и сами цвета: две картинки с одинаковым рисунком, но другими красками, считаются разными
+}
+// Одна и та же обложка: рисунок совпал и цвета близки (пережатие и другой размер допускаются).
+function samePicture(a, b) {
+  const shape = a.bits.filter((bit, i) => bit !== b.bits[i]).length;
+  let colour = 0;
+  for (let i = 0; i < a.px.length; i++) if (i % 4 !== 3) colour += Math.abs(a.px[i] - b.px[i]);
+  return shape <= 8 && colour / (a.px.length * 0.75) <= 30;
 }
 
 // Перепроверка всех обложек: сверяем с каталогом Deezer. Своё, выбранное вручную, не трогаем.
@@ -216,7 +223,7 @@ async function recheckCovers() {
         const blob = await webGet(best.url, true);
         if (!t.cover) { await setCover(t, blob); added++; continue; }
         const [a, b] = await Promise.all([pictureHash(t.cover), pictureHash(blob)]);
-        if (a.filter((bit, i) => bit !== b[i]).length <= 8) { same++; continue; } // это та же обложка
+        if (samePicture(a, b)) { same++; continue; } // это та же обложка
         await setCover(t, blob);
         replaced++;
       } catch (e) {

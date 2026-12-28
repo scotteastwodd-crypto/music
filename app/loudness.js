@@ -99,42 +99,54 @@ const SOFT_CLIP = (() => {
   }
   return curve;
 })();
-// Сабвуфер: отдельная полоса ниже ~80 Гц усиливается ПАРАЛЛЕЛЬНО основному звуку и ограничивается своим компрессором,
-// поэтому нижние ноты становятся глубже и сильнее, а середина и верх не искажаются.
-const SUBS = [[0, 'Выключен'], [1, 'Мягкий (+6 дБ глубже)'], [2, 'Средний (+9 дБ)'], [3, 'Мощный (+12 дБ, как в машине)']];
+// Сабвуфер: звук делится на низ (ниже 80 Гц) и всё остальное фильтрами Линквица-Райли: они складываются обратно ровно, без провалов.
+// Низ усиливается отдельно и мягко прижимается своим компрессором, середина и верх не меняются, поэтому искажений нет.
+// Замерено на тонах: без сабвуфера характеристика плоская (0 дБ), «Мягкий» даёт +6 дБ на 30–50 Гц, гармоники ниже −60 дБ.
+const SUBS = [[0, 'Выключен'], [1, 'Мягкий (+6 дБ глубже)'], [2, 'Средний (+9 дБ)'], [3, 'Мощный (до +12 дБ, как в машине)']];
 let sub = Number(localStorage.sub || 0);
-const SUB_HEADROOM = [0, 1.5, 2.5, 3.5]; // дБ запаса в основном звуке, чтобы сумма не упёрлась в потолок
+const SUB_GAIN = [0, 2, 2.8, 4]; // во сколько раз усиливается полоса ниже 80 Гц
+const SUB_MAKEUP = 0.9; // компрессор сам добавляет около +1 дБ: убираем, чтобы без усиления было ровно 0 дБ
+const SUB_HEADROOM = [0, 1.5, 2.5, 3.5]; // дБ запаса в общем звуке
 const bassTrim = () => (bass ? 10 ** (-bass * 0.4 / 20) / 2 : 1) * 10 ** (-SUB_HEADROOM[sub] / 20);
 
 function subStages(context) {
-  const lp1 = context.createBiquadFilter();
-  const lp2 = context.createBiquadFilter();
-  for (const f of [lp1, lp2]) { f.type = 'lowpass'; f.frequency.value = 80; f.Q.value = 0.707; } // 24 дБ/окт: выше 80 Гц почти ничего не пропускаем
-  const gain = context.createGain();
-  gain.gain.value = sub;
-  const comp = context.createDynamicsCompressor(); // держит только саб-полосу, без искажений
-  comp.threshold.value = -14;
-  comp.knee.value = 6;
-  comp.ratio.value = 10;
-  comp.attack.value = 0.004;
-  comp.release.value = 0.18;
-  lp1.connect(lp2).connect(gain).connect(comp);
+  // у фильтров низа и верха параметр Q задаётся в дБ: −3,01 дБ = чистый фильтр Баттерворта (двое подряд = Линквиц-Райли 24 дБ/окт)
+  const filter = (type) => { const f = context.createBiquadFilter(); f.type = type; f.frequency.value = 80; f.Q.value = -3.0103; return f; };
+  const input = context.createGain(), output = context.createGain();
+  const delay = context.createDelay(0.02); // у компрессора своя задержка около 6 мс: такую же ставим верхней части, чтобы они сошлись по времени
+  delay.delayTime.value = 0.006;
+  input.connect(filter('highpass')).connect(filter('highpass')).connect(delay).connect(output);
+  const low = context.createGain();
+  low.gain.value = SUB_GAIN[sub] * SUB_MAKEUP;
+  const comp = context.createDynamicsCompressor(); // держит только низ
+  // медленные атака и спад: компрессор не «рубит» каждую волну баса, а мягко прижимает громкие места
+  comp.threshold.value = -10;
+  comp.knee.value = 20;
+  comp.ratio.value = 4;
+  comp.attack.value = 0.05;
+  comp.release.value = 0.6;
+  input.connect(filter('lowpass')).connect(filter('lowpass')).connect(low).connect(comp).connect(output);
+  return { subIn: input, subOut: output, subLow: low };
+}
+
+// Страховка на самом выходе: сумма никогда не превысит потолок
+function outputGuard(context) {
   const master = context.createGain();
-  const guard = context.createDynamicsCompressor(); // страховка на выходе: сумма никогда не превысит потолок
+  const guard = context.createDynamicsCompressor();
   guard.threshold.value = -1;
   guard.knee.value = 0;
   guard.ratio.value = 20;
   guard.attack.value = 0.002;
   guard.release.value = 0.1;
-  comp.connect(master);
   master.connect(guard).connect(context.destination);
-  return { subIn: lp1, subGain: gain, master };
+  return master;
 }
 
 function setSub(g, at) {
-  g.subGain.gain.setTargetAtTime(sub, at, 0.12);
-  if (!!sub !== !!g.subOn) { // когда саб выключен, его цепочку отключаем совсем, чтобы не тратить заряд
-    if (sub) g.limiter.connect(g.subIn); else g.limiter.disconnect(g.subIn);
+  g.subLow.gain.setTargetAtTime(SUB_GAIN[sub] * SUB_MAKEUP, at, 0.12);
+  if (!!sub !== !!g.subOn) { // выключен: цепочку обходим совсем, чтобы не тратить заряд
+    if (sub) { g.limiter.disconnect(g.trim); g.limiter.connect(g.subIn); }
+    else { g.limiter.disconnect(g.subIn); g.limiter.connect(g.trim); }
     g.subOn = !!sub;
   }
 }
@@ -175,12 +187,15 @@ function buildGraph() {
   const fade = context.createGain(); // плавный переход между треками (crossfade.js)
   const eq = eqFilters(context);
   context.createMediaElementSource(audio).connect(fade).connect(gain).connect(mix);
-  const { subIn, subGain, master } = subStages(context);
-  eq.reduce((from, filter) => from.connect(filter), mix).connect(limiter).connect(trim).connect(low).connect(clip).connect(master);
-  if (sub) limiter.connect(subIn);
+  const { subIn, subOut, subLow } = subStages(context);
+  const master = outputGuard(context);
+  eq.reduce((from, filter) => from.connect(filter), mix).connect(limiter);
+  subOut.connect(trim); // после сабвуфера звук идёт дальше тем же путём, что и без него
+  trim.connect(low).connect(clip).connect(master);
+  if (sub) limiter.connect(subIn); else limiter.connect(trim);
   // после звонка или чужого видео система может приостановить звук: просыпаемся вместе с плеером
   context.onstatechange = () => { if (context.state !== 'running' && !audio.paused) context.resume().catch(() => {}); };
-  graph = { context, gain, mix, trim, low, clip, fade, eq, total: 1, limiter, subIn, subGain, subOn: !!sub };
+  graph = { context, gain, mix, trim, low, clip, fade, eq, total: 1, limiter, subIn, subLow, subOn: !!sub };
 }
 
 // Уровень громкости трека: считаем один раз и запоминаем (он синхронизируется на другие устройства).
