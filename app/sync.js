@@ -180,6 +180,9 @@ const drive = {
   async move(id, to, from) {
     await call(`${API}/${id}?addParents=${to}${from ? `&removeParents=${from}` : ''}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{}' });
   },
+  async mark(id, appProperties) {
+    await call(`${API}/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ appProperties }) });
+  },
   async trash(id) {
     await call(`${API}/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{"trashed":true}' });
   },
@@ -311,16 +314,24 @@ async function sync(remote = drive, progress = () => {}) {
     const remoteVersion = remoteCover ? String(remoteCover.appProperties?.version || 0) : '';
     const bigOnDrive = remoteCover && remoteVersion === wanted && remoteCover.appProperties?.small !== '1' && Number(remoteCover.size) > 150000;
     if (cover && !track.remote && have === wanted && (remoteVersion !== wanted || bigOnDrive)) {
-      await remote.upload(await driveCover(cover), `обложка ${track.title}`, { kind: 'cover', trackId: track.id, version: wanted, small: '1' }, remoteCover?.id, parentFor('cover'));
+      const ready = await driveCover(cover);
+      if (ready) await remote.upload(ready, `обложка ${track.title}`, { kind: 'cover', trackId: track.id, version: wanted, small: '1' }, remoteCover?.id, parentFor('cover'));
+      else { cover = null; have = ''; } // испорченную обложку на устройстве сбрасываем: она вернётся с Диска или из другого устройства
     } else if (remoteCover && remoteVersion === wanted && have !== wanted) {
-      cover = await remote.download(remoteCover.id);
-      have = wanted;
+      const got = await remote.download(remoteCover.id);
+      let fine = false;
+      try { const bmp = await createImageBitmap(got); fine = bmp.width > 0; bmp.close?.(); } catch { /* не картинка */ }
+      if (fine) { cover = got; have = wanted; }
+      else if (remote.mark) { cover = null; have = ''; await remote.mark(remoteCover.id, { kind: 'cover', trackId: track.id, version: 'bad' }); } // на Диске испорчена: другое устройство с целой обложкой загрузит её заново
     }
     // пока шла загрузка, трек могли изменить или удалить: свежее не затираем
     const now = await done(store('tracks').get(track.id));
     if (deletions()[track.id] || (now && (now.updated || 0) > (track.updated || 0))) continue;
     if (!local || local.updated !== track.updated) changed = true;
-    await done(store('tracks', 'readwrite').put({ ...info, cover, coverHave: have }));
+    // записываем только то, что изменилось: раньше каждая синхронизация переписывала все обложки заново (сотни файлов за секунду), и сбой в этот момент портил их
+    if (!local || local.updated !== track.updated || local.cover !== cover || (local.coverHave ?? '') !== have) {
+      await done(store('tracks', 'readwrite').put({ ...info, cover, coverHave: have }));
+    }
   }
   const editedMeanwhile = new Set();
   for (const playlist of mergedPlaylists) {
@@ -400,9 +411,10 @@ async function withDrive(work) {
 
 // Обложки в файлах бывают по несколько МБ. На Диск кладём уменьшенную (до 600 px, JPEG): на экране различия нет, а весит в десятки раз меньше.
 async function driveCover(blob) {
+  let bmp;
+  try { bmp = await createImageBitmap(blob); } catch { return null; } // не картинка (файл в базе испорчен): на Диск не отправляем, чтобы не затереть хорошую обложку
   try {
     if (blob.size < 120000) return blob;
-    const bmp = await createImageBitmap(blob);
     const k = Math.min(1, 600 / Math.max(bmp.width, bmp.height));
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(bmp.width * k));

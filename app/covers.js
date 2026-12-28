@@ -295,8 +295,10 @@ async function repairCovers() {
   await Promise.all(Array.from({ length: 6 }, async () => {
     for (let t; (t = queue.shift());) {
       try {
-        const ok = t.cover.size > 0 && (await t.cover.slice(0, 16).arrayBuffer()).byteLength > 0;
-        if (!ok) throw new Error('пустой файл');
+        if (!(t.cover instanceof Blob) || !(t.cover.size > 0)) throw new Error('не файл');
+        const bmp = await createImageBitmap(t.cover); // читается и правда картинка
+        if (!bmp.width || !bmp.height) throw new Error('пустая картинка');
+        bmp.close?.();
       } catch { broken.push(t); }
       await new Promise((r) => setTimeout(r, 0)); // не занимаем экран
     }
