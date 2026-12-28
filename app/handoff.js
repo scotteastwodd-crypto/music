@@ -69,6 +69,7 @@ async function checkHandoff() {
     const age = data ? Date.now() - data.at : 0;
     if (!data || data.device === deviceId || data.at <= Number(localStorage.playedAt || 0)
       || data.at === Number(localStorage.handoffSkipped) || age > 7 * 86400e3) return hideHandoff();
+    if (!(data.playing && age < 45000) && Number(data.time) < 15) return hideHandoff(); // на другом устройстве только открыли трек (меньше 15 с), продолжать там нечего
     if (!byId(data.trackId)) await syncQuietly(); // трек добавили там, а сюда он ещё не пришёл
     if (!byId(data.trackId) || !audio.paused) return hideHandoff();
     showHandoff(data);
