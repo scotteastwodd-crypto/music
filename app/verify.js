@@ -5,7 +5,10 @@
 
 const VER = { running: false, stop: false, done: 0, total: 0, note: '' };
 const VER_TOL = 8; // секунд разницы, допустимых между версиями одного трека
-const verBad = () => tracks.filter((t) => t.chk?.v === 'bad');
+const VER_REV = 2; // версия проверки: после обновления старые результаты перепроверяются (теперь ищем ещё и цензурные версии)
+const VER_TIGHT = 2.5; // секунд: так близко длина совпадает только у той же версии трека (чистая и explicit отличаются)
+const verBad = () => tracks.filter((t) => t.chk?.v === 'bad' || t.chk?.v === 'cens');
+const CENSOR_MARK = /\b(clean|censored|radio\s*edit|radio\s*version|tv\s*edit|edited)\b|цензур/i;
 
 async function verCatalog(artist, title) {
   const term = `${artist} ${title}`.replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -29,15 +32,31 @@ async function verCheck(t) {
   const { term, out } = await verCatalog(artist, title);
   const matches = out.filter((r) => r.dur && dlScore(term, r) >= 0.85);
   if (!matches.length) return { v: 'unk' };
-  if (matches.some((r) => Math.abs(r.dur / 1000 - t.duration) <= VER_TOL)) return { v: 'ok' };
-  const best = matches.slice().sort((a, b) => Math.abs(a.dur / 1000 - t.duration) - Math.abs(b.dur / 1000 - t.duration))[0];
-  return { v: 'bad', d: Math.round(best.dur / 1000), pick: best };
+  const diff = (r) => Math.abs(r.dur / 1000 - t.duration);
+  const explicit = matches.filter((r) => r.explicit).sort((a, b) => diff(a) - diff(b));
+  // есть версия без цензуры (explicit)
+  if (explicit.length) {
+    const marked = CENSOR_MARK.test(`${t.title} ${t.fileName || ''}`);
+    const same = explicit.some((r) => diff(r) <= VER_TIGHT);
+    const cleanOnly = matches.some((r) => !r.explicit && diff(r) <= VER_TIGHT);
+    // в названии пометка «clean/radio edit», либо длина совпала только с чистой версией, а не с explicit
+    if ((marked && !same) || (cleanOnly && !same)) {
+      const pick = explicit[0];
+      return { v: 'cens', d: Math.round(pick.dur / 1000), pick, ver: VER_REV };
+    }
+    if (same) return { v: 'ok', ex: 1, ver: VER_REV };
+  }
+  if (matches.some((r) => diff(r) <= VER_TOL)) return { v: 'ok', ver: VER_REV };
+  // подходящая версия не нашлась: предлагаем ближайшую, предпочитая explicit
+  const pool = explicit.length ? explicit : matches.slice().sort((a, b) => diff(a) - diff(b));
+  const best = pool[0];
+  return { v: 'bad', d: Math.round(best.dur / 1000), pick: best, ver: VER_REV };
 }
 
 async function verifyAll(again = false) {
   if (VER.running) return;
-  const list = tracks.filter((t) => onDevice.has(t.id) && t.duration && (again || !t.chk || t.chk.v === 'err'));
-  if (!list.length) return toast('Все треки уже проверены');
+  const list = tracks.filter((t) => onDevice.has(t.id) && t.duration && (again || !t.chk || t.chk.v === 'err' || (t.chk.v !== 'keep' && (t.chk.ver || 1) < VER_REV)));
+  if (!list.length) return toast('Все треки уже проверены. Кнопка «Перепроверить заново» проверит их ещё раз');
   Object.assign(VER, { running: true, stop: false, done: 0, total: list.length, note: '' });
   verPaint();
   for (const t of list) {
@@ -76,9 +95,10 @@ function verifySection(section) {
   return section('Проверка треков',
     el('div', { className: 'bar' },
       pill(VER.running ? 'Остановить' : 'Проверить все треки', () => { if (VER.running) VER.stop = true; else verifyAll(); }),
+      !VER.running && checked > 0 && pill('Перепроверить заново', () => verifyAll(true)),
       bad > 0 && pill(`Показать подозрительные (${bad})`, () => go({ name: 'verify' }))),
     el('div', { id: 'ver-status', className: 'sub' }),
-    el('div', { className: 'sub', textContent: `Сверяет длину каждого трека с оригиналом в каталоге: если название и исполнитель есть в каталоге, а длина не подходит ни к одной версии, трек считается подозрительным (в файле может быть чужая песня). Проверено: ${checked} из ${tracks.length}. Проверка идёт долго (примерно 3 секунды на трек), можно закрыть этот экран. Треков, которых нет в каталоге, она не оценивает.` }));
+    el('div', { className: 'sub', textContent: `Сверяет каждый трек с оригиналом в каталоге. Подозрительным считается трек, у которого длина не подходит ни к одной версии (может быть чужая песня), а также трек с цензурой: в каталоге есть версия без цензуры (explicit), а у вашего файла длина как у чистой или в названии «clean / radio edit». «Заменить» скачивает оригинал без цензуры. Если у версий одинаковая длина, на слух отличить файл по длине нельзя, такие треки не помечаются. Проверено: ${checked} из ${tracks.length}. Проверка идёт долго (примерно 3 секунды на трек), можно закрыть этот экран. Треков, которых нет в каталоге, она не оценивает.` }));
 }
 
 function verifyScreen() {
@@ -87,7 +107,9 @@ function verifyScreen() {
     coverEl(coverUrl(t), '♪', 'small'),
     el('span', { className: 'dl-hit-text' },
       el('b', { textContent: t.title }),
-      el('span', { textContent: `${t.artist} · в файле ${fmt(t.duration)}, у оригинала ${fmt(t.chk.d)}` })),
+      el('span', { textContent: t.chk.v === 'cens'
+        ? `${t.artist} · похоже на версию с цензурой (${fmt(t.duration)}), есть оригинал без цензуры (${fmt(t.chk.d)})`
+        : `${t.artist} · в файле ${fmt(t.duration)}, у оригинала ${fmt(t.chk.d)}` })),
     el('span', { className: 'ver-actions' },
       pill('Слушать', () => play(t.id, list.map((x) => x.id))),
       window.desktop?.dl || DLX ? pill('Заменить', () => verReplace(t)) : null,
@@ -95,7 +117,7 @@ function verifyScreen() {
       pill('Удалить', () => deleteTrack(t.id))));
   return [
     el('header', { className: 'top' }, iconButton('back', 'Назад', () => go({ name: 'settings' })), el('h1', { textContent: 'Подозрительные треки' })),
-    el('div', { className: 'hint', textContent: 'Длина этих файлов не подходит ни к одной версии трека из каталога. «Заменить» скачивает оригинал (длина проверяется), ставит его на место старого и удаляет старый. «Оставить» убирает трек из списка.' }),
+    el('div', { className: 'hint', textContent: 'Здесь треки, у которых длина не подходит ни к одной версии из каталога, и треки, похожие на версию с цензурой. «Заменить» скачивает оригинал (для цензуры ищется версия без цензуры, длина проверяется), ставит его на место старого и удаляет старый. «Оставить» убирает трек из списка.' }),
     ...(list.length ? list.map(row) : [el('div', { className: 'sub', textContent: 'Подозрительных треков нет.' })]),
   ];
 }
@@ -106,8 +128,9 @@ async function verReplace(old) {
   if (DL.running) return toast('Подожди: идёт другая загрузка');
   const pick = old.chk?.pick;
   if (!pick) return toast('Нет данных об оригинале: запусти проверку заново');
-  if (!await ask(`Заменить «${old.title}» на оригинал (${fmt(pick.dur / 1000)})? Старый файл будет удалён.`, '', false)) return;
+  if (!await ask(`Заменить «${old.title}» на оригинал${pick.explicit ? ' без цензуры' : ''} (${fmt(pick.dur / 1000)})? Старый файл будет удалён.`, '', false)) return;
   DL.dest = 'none';
+  DL.unc = true; // оригинал без цензуры
   const before = new Set(DL.added);
   await dlStart(dlPickUrl(pick));
   for (let i = 0; i < 600 && DL.running; i++) await dlSleep(1000);
@@ -121,7 +144,7 @@ async function verReplace(old) {
   }
   if (old.liked) { next.liked = old.liked; }
   next.plays = old.plays || 0;
-  next.chk = { v: 'ok' };
+  next.chk = { v: 'ok', ver: VER_REV };
   await saveTrack(next);
   await removeTrack(old.id);
   render();

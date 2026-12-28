@@ -183,11 +183,62 @@ async function fillMissingCovers() {
   }
 }
 
+// Отпечаток картинки 9×8: две обложки одного изображения (в любом размере) дают почти одинаковый отпечаток.
+async function pictureHash(blob) {
+  const bitmap = await createImageBitmap(blob);
+  const canvas = document.createElement('canvas');
+  canvas.width = 9; canvas.height = 8;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(bitmap, 0, 0, 9, 8);
+  bitmap.close?.();
+  const d = ctx.getImageData(0, 0, 9, 8).data;
+  const g = (i) => d[i * 4] * 0.3 + d[i * 4 + 1] * 0.59 + d[i * 4 + 2] * 0.11;
+  const bits = [];
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) bits.push(g(y * 9 + x) > g(y * 9 + x + 1) ? 1 : 0);
+  return bits;
+}
+
+// Перепроверка всех обложек: сверяем с каталогом Deezer. Своё, выбранное вручную, не трогаем.
+let coverStop = false;
+async function recheckCovers() {
+  if (coverHunt) { coverStop = true; return toast('Останавливаю…'); }
+  const list = tracks.filter((t) => !t.coverManual);
+  if (!list.length) return toast('Нет треков для проверки');
+  coverHunt = true; coverStop = false;
+  let same = 0, replaced = 0, added = 0, unsure = 0, failed = 0, n = 0;
+  try {
+    for (const t of list) {
+      if (coverStop) break;
+      toast(`Сверяю обложки: ${++n} из ${list.length}`);
+      try {
+        const best = (await findCovers(t, { quick: true }))[0];
+        if (!sureCover(best) || !byId(t.id)) { unsure++; continue; }
+        const blob = await webGet(best.url, true);
+        if (!t.cover) { await setCover(t, blob); added++; continue; }
+        const [a, b] = await Promise.all([pictureHash(t.cover), pictureHash(blob)]);
+        if (a.filter((bit, i) => bit !== b[i]).length <= 8) { same++; continue; } // это та же обложка
+        await setCover(t, blob);
+        replaced++;
+      } catch (e) {
+        console.warn('Обложка не проверилась', t.title, e);
+        if (++failed >= 5 && !same && !replaced && !added) { toast('Не удалось проверить обложки: проверь интернет'); return; }
+      }
+      await new Promise((ok) => setTimeout(ok, 250));
+    }
+    toast(`Обложки: совпали ${same}, заменено на оригинал ${replaced}, добавлено ${added}, не уверен (оставил как есть) ${unsure}${coverStop ? '. Остановлено' : ''}`);
+  } finally {
+    coverHunt = false; coverStop = false;
+    render();
+  }
+}
+
 function coverControls() {
   const missing = tracks.filter((t) => !t.cover).length;
   return el('div', { className: 'cover-tools' },
     el('div', { className: 'sub', textContent: missing ? `Без обложки: ${missing} из ${tracks.length}. Найду по названию, даже если оно написано по-своему или с припиской.` : 'У всех треков есть обложки.' }),
     missing > 0 && pill('Найти недостающие обложки', fillMissingCovers, 'search'),
+    pill(coverHunt ? 'Остановить проверку' : 'Перепроверить все обложки', recheckCovers, 'search'),
+    el('div', { className: 'sub', textContent: 'Сверяет каждую обложку с оригиналом в каталоге: если нашлась уверенно та же песня, а картинка другая, ставит оригинальную. Обложки, выбранные вами вручную, не трогает. Если не уверен, оставляет как есть.' }),
     el('div', { className: 'sub', textContent: 'Если подставилась не та, в меню трека есть «Сменить обложку…».' }));
 }
 
@@ -209,6 +260,7 @@ async function pickCover(id) {
   const choose = (x) => async () => {
     dialog.close();
     try {
+      track.coverManual = true; // выбрано вручную: массовая проверка не заменит
       await setCover(track, await webGet(x.url, true));
       render();
       toast('Обложка поставлена');
