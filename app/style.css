@@ -873,3 +873,8 @@ html.scaled #app { height: calc(100dvh / var(--ui-zoom)); }
 
 /* очередь: «Осталось» стоит в одну линию с заголовками и треками */
 .queue-lists > .sub { padding: 0 16px 6px; margin: 0; box-sizing: border-box; }
+
+/* на телефоне никаких рамок и верхней панели окна */
+html.android #titlebar, html.android #win-frame { display: none !important; animation: none !important; }
+html.android body { padding-top: 0 !important; }
+html.android #app { height: 100dvh !important; }

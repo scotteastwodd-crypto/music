@@ -867,7 +867,8 @@ function showVolume(v) {
 }
 
 // ---------- ПК: своя верхняя панель и рамка окна, оформление берётся из темы ----------
-if (window.desktop) {
+// в приложении для Android тоже есть свой «мост» window.desktop (вход в Google), но рамки и верхней панели там быть не должно
+if (window.desktop && !document.documentElement.classList.contains('android')) {
   document.documentElement.classList.add('has-titlebar');
   const bar = el('div', { id: 'titlebar' },
     el('img', { className: 'tb-logo', src: 'icon-192.png', alt: '' }),
