@@ -505,7 +505,7 @@ const downloadForOffline = (ids) => withDrive(async () => {
 // iPhone: вход живёт час. Когда он истёк, а музыка не играет, на секунду заходим к Google и сразу возвращаемся —
 // без нажатий и пароля. Если Google попросит подтверждения, ничего не делаем: войдёшь кнопкой «Синхронизировать».
 function renewLoginQuietly() {
-  if (!loginByRedirect() || !localStorage.googleEmail || !navigator.onLine) return;
+  if (window.desktop || !localStorage.googleEmail || !navigator.onLine) return; // сайт (любой браузер): вход продлевается тихо, переходом на Google и обратно
   if (signedIn() && tokenUntil - Date.now() > 20 * 60000) return; // ещё больше 20 минут — рано
   if (storageMode() === 'local' || !autoSync() || !audio.paused || document.hidden) return;
   if (Date.now() - Number(localStorage.silentLoginAt || 0) < 10 * 60000) return; // не чаще раза в 10 минут
