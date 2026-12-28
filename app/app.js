@@ -56,8 +56,9 @@ function coverUrl(t) {
 
 async function load() {
   onDevice = new Set(await done(store('files').getAllKeys()));
-  tracks = (await done(store('tracks').getAll())).sort((a, b) => a.added - b.added);
-  playlists = (await done(store('playlists').getAll())).sort(playlistOrder);
+  // в хранилище мог попасть пустой или битый элемент (при синхронизации): один такой не должен ломать весь плеер
+  tracks = (await done(store('tracks').getAll())).filter((t) => t && t.id).sort((a, b) => a.added - b.added);
+  playlists = (await done(store('playlists').getAll())).filter((p) => p && p.id).map((p) => (Array.isArray(p.tracks) ? p : { ...p, tracks: [] })).sort(playlistOrder);
 }
 
 // отметка времени нужна синхронизации: побеждает более свежее изменение
@@ -1103,7 +1104,7 @@ function themePicker() {
       onclick: () => { localStorage.theme = id; applyTheme(); render(); },
     }, el('span', { textContent: name }));
     // живые темы показываем кадром из самой сцены
-    if (SCENES[id]) button.style.background = `center / cover url("${scenePreview(id)}")`;
+    if (SCENES[id]) scenePreviewLater(id, (url) => { button.style.background = `center / cover url("${url}")`; });
     return button;
   }));
 }
@@ -1683,7 +1684,10 @@ document.addEventListener('drop', (e) => {
   try {
     // хранилище может открыться раньше, чем догрузятся остальные файлы приложения — ждём их
     if (document.readyState === 'loading') await new Promise((ok) => addEventListener('DOMContentLoaded', ok, { once: true }));
-    await openDb();
+    // хранилище бывает занято долю секунды (программа только что перезапустилась после обновления): пробуем несколько раз
+    for (let attempt = 1; ; attempt++) {
+      try { await openDb(); break; } catch (e) { if (attempt >= 4) throw e; await new Promise((ok) => setTimeout(ok, 600 * attempt)); }
+    }
     await load();
     restoreSession();
     render();
@@ -1702,7 +1706,7 @@ document.addEventListener('drop', (e) => {
     }
   } catch (e) {
     console.error(e);
-    toast('Не удалось открыть хранилище браузера');
+    toast('Не удалось запустить плеер: ' + (e?.name || '') + ' ' + String(e?.message || e).slice(0, 120) + '. Закрой все окна плеера и открой заново');
   }
 })();
 

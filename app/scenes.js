@@ -51,6 +51,29 @@ function stopScene() {
 
 // Картинка для кнопки темы в настройках: один кадр сцены.
 const previews = new Map();
+// Кадры для кнопок тем считаем по одной штуке за раз, не подвешивая экран (на телефоне синхронный расчёт всех тем занимал секунды),
+// и запоминаем готовые, чтобы в следующий раз открывалось сразу.
+const previewQueue = [];
+let previewBusy = false;
+function scenePreviewLater(name, apply) {
+  const key = 'scenePrev:' + (typeof APP_VERSION === 'string' ? APP_VERSION : '') + ':' + name;
+  try { const saved = localStorage.getItem(key); if (saved) { apply(saved); return; } } catch {}
+  previewQueue.push({ name, apply, key });
+  if (previewBusy) return;
+  previewBusy = true;
+  const next = () => {
+    const job = previewQueue.shift();
+    if (!job) { previewBusy = false; return; }
+    try {
+      const url = scenePreview(job.name);
+      job.apply(url);
+      try { localStorage.setItem(job.key, url); } catch {}
+    } catch (e) { console.warn(e); }
+    setTimeout(next, 60);
+  };
+  setTimeout(next, 30);
+}
+
 function scenePreview(name) {
   if (!previews.has(name)) {
     const canvas = Object.assign(document.createElement('canvas'), { width: 360, height: 180 });
