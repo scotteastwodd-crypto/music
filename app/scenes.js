@@ -17,7 +17,7 @@ function startScene(name, holder) {
   const scene = make();
   let width = 0, height = 0, scale = 1;
   const resize = () => {
-    scale = matchMedia('(max-width: 760px)').matches ? 0.5 : 1; // фон мягкий, лишние пиксели не видны; на телефоне рисуем вчетверо меньше точек
+    scale = 1; // полное разрешение: уменьшенный холст давал пикселизацию
     width = innerWidth;
     height = innerHeight;
     canvas.width = Math.round(width * scale);
@@ -33,9 +33,7 @@ function startScene(name, holder) {
     if (document.hidden) { last = now; return; } // свёрнуто или в трее — вообще не рисуем
     // ~30 кадров; на телефоне 24, а если ничего не трогали больше минуты и музыка на паузе — 8 (экономим батарею)
     const resting = typeof quietFor === 'function' && audio.paused && quietFor(60000);
-    if (now - last < (resting ? 125 : phone.matches ? 66 : 40)) return;
-    // пока человек нажимает и листает, фон не рисуем: иначе кнопки отвечают с задержкой
-    if (phone.matches && typeof quietFor === 'function' && !quietFor(500)) return;
+    if (now - last < (resting ? 125 : phone.matches ? 42 : 32)) return;
     if (!document.hasFocus() && now - last < 250) return; // окно не в фокусе — почти не рисуем
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
