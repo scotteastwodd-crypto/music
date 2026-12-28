@@ -878,3 +878,7 @@ html.scaled #app { height: calc(100dvh / var(--ui-zoom)); }
 html.android #titlebar, html.android #win-frame { display: none !important; animation: none !important; }
 html.android body { padding-top: 0 !important; }
 html.android #app { height: 100dvh !important; }
+
+/* телефон: фон без постоянных анимаций, они нагружают видеокарту и тормозят кнопки */
+html.android .blob, html.android .star, html.android .comet, html.android #backdrop .art { animation: none !important; }
+html.android .blob { will-change: auto; }

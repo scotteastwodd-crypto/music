@@ -12,6 +12,19 @@ const toBase64 = (blob) => new Promise((ok) => {
   reader.readAsDataURL(blob);
 });
 
+async function coverForNotification(blob) {
+  try {
+    const picture = await createImageBitmap(blob);
+    const side = Math.min(picture.width, picture.height), out = Math.min(512, side);
+    const canvas = Object.assign(document.createElement('canvas'), { width: out, height: out });
+    canvas.getContext('2d').drawImage(picture, (picture.width - side) / 2, (picture.height - side) / 2, side, side, 0, 0, out, out);
+    picture.close();
+    return canvas.toDataURL('image/jpeg', 0.85).split(',')[1];
+  } catch {
+    return blob.size < 400000 ? toBase64(blob) : null;
+  }
+}
+
 // отправляем по очереди, чтобы старое состояние не пришло после нового
 let mediaQueue = Promise.resolve();
 function updateMedia(force = false) {
@@ -24,7 +37,8 @@ function updateMedia(force = false) {
 async function sendMedia(force) {
   const track = byId(current);
   if (!track) return;
-  const art = mediaArtFor !== track.id ? (track.cover && await toBase64(track.cover)) || '' : undefined;
+  // в шторку уходит уменьшенная обложка: оригинал бывает на несколько мегабайт, и передача его в Android подвешивала приложение
+  const art = mediaArtFor !== track.id ? (track.cover && await coverForNotification(track.cover)) || '' : undefined;
   const data = {
     title: track.title, artist: track.artist, playing: !audio.paused,
     position: Math.round((audio.currentTime || 0) * 1000), duration: Math.round((audio.duration || track.duration || 0) * 1000),
