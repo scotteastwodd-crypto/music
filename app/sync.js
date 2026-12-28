@@ -301,6 +301,73 @@ async function withDrive(work) {
   }
 }
 
+// ---------- уборка на Диске ----------
+const ownFiles = async () => (await drive.list()).filter((f) => ['audio', 'cover', 'library'].includes(f.appProperties?.kind));
+
+// Диск хранит прошлые версии файла после каждой перезаписи: файл в 2,7 МБ занимает 5,4 МБ. Оставляем только последнюю.
+async function cleanOldRevisions(progress = () => {}) {
+  const files = await ownFiles();
+  let removed = 0, freed = 0, failed = 0, n = 0;
+  const queue = [...files];
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    for (let f; (f = queue.shift());) {
+      try {
+        const res = await call(`${API}/${f.id}/revisions?fields=revisions(id,size,modifiedTime)&pageSize=200`);
+        const list = ((await res.json()).revisions || []).sort((a, b) => (a.modifiedTime < b.modifiedTime ? -1 : 1));
+        for (const r of list.slice(0, -1)) { // последнюю (текущую) не трогаем
+          await call(`${API}/${f.id}/revisions/${r.id}`, { method: 'DELETE' });
+          removed++;
+          freed += Number(r.size || 0);
+        }
+      } catch (e) { failed++; console.warn(e); }
+      if (++n % 10 === 0) progress(`Убираю старые версии: ${n} из ${files.length}`);
+    }
+  }));
+  return { files: files.length, removed, freed, failed };
+}
+
+// Отправляет в корзину Диска все файлы плеера (музыка, обложки, библиотека). Корзину Диск хранит 30 дней.
+async function trashPlayerFiles(files, progress = () => {}) {
+  let done = 0, failed = 0;
+  const queue = [...files];
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    for (let f; (f = queue.shift());) {
+      try { await drive.trash(f.id); } catch (e) { failed++; console.warn(e); }
+      if (++done % 10 === 0) progress(`В корзину: ${done} из ${files.length}`);
+    }
+  }));
+  return { done: done - failed, failed };
+}
+
+function driveTools() {
+  const owner = () => localStorage.driveUser || 'этого аккаунта';
+  const revisions = async () => {
+    if (!await ask('Убрать с Диска прошлые версии файлов плеера? Диск хранит предыдущую версию после каждой перезаписи, поэтому файлы занимают вдвое больше. Останутся только текущие версии, музыка не пострадает. Прошлые версии вернуть нельзя.', '', false)) return;
+    await withDrive(async () => {
+      toast('Проверяю файлы на Диске…');
+      const r = await cleanOldRevisions(toast);
+      toast(`Диск ${owner()}: убрано старых версий ${r.removed}, освободилось ${mb(r.freed)}` + (r.failed ? `, не удалось у файлов: ${r.failed}` : ''));
+    });
+  };
+  const wipe = async () => {
+    await withDrive(async () => {
+      toast('Считаю файлы плеера на Диске…');
+      const files = await ownFiles();
+      if (!files.length) return toast(`На Диске ${owner()} нет файлов плеера`);
+      const size = files.reduce((sum, f) => sum + Number(f.size || 0), 0);
+      const mine = window.desktop && localStorage.account && owner() === String(localStorage.account).toLowerCase();
+      const text = `На Диске ${owner()} найдено файлов плеера: ${files.length} (${mb(size)}). Отправить их в корзину Диска? Свои файлы и документы я не трогаю, корзину Диск хранит 30 дней.`
+        + (mine ? ' Это тот же Диск, с которым синхронизируется этот плеер: музыка в плеере останется, но на Диске её не будет, пока не синхронизируешь заново.' : '');
+      if (!await ask(text, '', false)) return;
+      const r = await trashPlayerFiles(files, toast);
+      toast(`В корзину отправлено: ${r.done}` + (r.failed ? `, не удалось: ${r.failed}` : ''));
+    });
+  };
+  return el('section', {}, el('h3', { textContent: 'Диск Google' }),
+    el('div', { className: 'sub', textContent: localStorage.driveUser ? `Синхронизация идёт на: ${localStorage.driveUser}` : 'Здесь можно убрать лишнее с Диска, на который вошёл плеер.' }),
+    el('div', { className: 'bar' }, pill('Убрать старые версии файлов', revisions), pill('Очистить Диск от файлов плеера', wipe)));
+}
+
 // Скачивает всё недостающее из списка, по три файла одновременно.
 async function downloadMissing(ids) {
   const missing = ids.filter((id) => !onDevice.has(id));
