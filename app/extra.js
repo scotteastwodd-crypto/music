@@ -930,7 +930,7 @@ function showVolume(v) {
 if (window.desktop) {
   document.documentElement.classList.add('has-titlebar');
   const bar = el('div', { id: 'titlebar' },
-    el('span', { className: 'tb-eq' }, el('i'), el('i'), el('i'), el('i')),
+    el('img', { className: 'tb-logo', src: 'icon-192.png', alt: '' }),
     el('span', { id: 'tb-title', textContent: 'Моя музыка' }));
   const frame = el('div', { id: 'win-frame' });
   document.body.prepend(bar, frame);
