@@ -91,7 +91,27 @@ async function signIn(quiet = false) {
 }
 
 // ---------- запросы к Диску ----------
+// Чей это Диск: проверяем один раз на каждый пропуск. Если он не того аккаунта, что выбран в плеере, на него ничего не отправляется.
+let checkedToken = null;
+async function checkDriveOwner() {
+  if (!token || checkedToken === token) return;
+  let email = '';
+  try {
+    const res = await fetch('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)', { headers: { Authorization: `Bearer ${token}` } });
+    if (res.ok) email = String((await res.json()).user?.emailAddress || '').toLowerCase();
+  } catch { return; } // нет сети — не мешаем, дальше упрётся в обычную ошибку
+  if (!email) { checkedToken = token; return; }
+  localStorage.driveUser = email;
+  const want = String(typeof account === 'string' ? account : '').toLowerCase();
+  if (want && email !== want) {
+    token = null;
+    throw new Error(`Этот Диск принадлежит ${email}, а в плеере выбран ${want}. Загрузка остановлена: на чужой Диск ничего не отправляется. Выйди из аккаунта и войди заново под ${want}.`);
+  }
+  checkedToken = token;
+}
+
 async function call(url, options = {}) {
+  await checkDriveOwner();
   const res = await fetch(url, { ...options, headers: { Authorization: `Bearer ${token}`, ...options.headers } });
   if (res.status === 401) token = null;
   if (!res.ok) throw new Error(res.status === 403 ? 'Google отказал: проверь свободное место и настройку API' : `Ошибка Google Диска ${res.status}`);

@@ -1167,6 +1167,7 @@ function settingsScreen() {
       el('div', { className: 'sub', textContent: account || 'Вход не выполнен' }), accountButton),
     section('Музыка', musicSize(), datesSwitch()),
     section('Тема', themePicker()),
+    localStorage.driveUser && el('div', { className: 'sub', textContent: `Синхронизация идёт на Google Диск: ${localStorage.driveUser}` }),
     storageSection(),
     section('Воспроизведение', autoplaySwitch()),
     !touchPhone() && section('Управление', keysHelp()),
