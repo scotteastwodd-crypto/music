@@ -207,6 +207,8 @@ const idle = () => new Promise((r) => setTimeout(r, 0));
 async function measureTrack(id, file) {
   const track = byId(id);
   if (!track || track.level || !normalizing() || IOS) return;
+  // на телефоне полный разбор файла во время музыки даёт хрип и треск в случайный момент: считаем только когда музыка стоит
+  if (isAndroidApp() && !audio.paused) return;
   try {
     file = file || await done(store('files').get(id));
     if (!file) return;
@@ -230,6 +232,7 @@ for (const name of ['pointerdown', 'touchstart', 'touchmove', 'wheel', 'keydown'
 const quietFor = (ms) => Date.now() - lastTouchAt > ms;
 async function measureAhead() {
   if (measuring || !normalizing() || !db) return;
+  if (isAndroidApp() && !audio.paused) return;
   if (!quietFor(audio.paused ? 30000 : 4000)) return;
   const next = plan[position + 1];
   const candidates = audio.paused ? tracks.filter((t) => !t.level && onDevice.has(t.id)).map((t) => t.id) : [next];
