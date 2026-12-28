@@ -86,6 +86,7 @@ function eqControls() {
   const loop = () => {
     raf = 0;
     if (!sliders.isConnected) return;
+    if (!sliders.offsetParent) { raf = setTimeout(() => { raf = requestAnimationFrame(loop); }, 600); return; } // раздел свёрнут
     const playing = !audio.paused && !document.hidden && typeof graph !== 'undefined' && graph?.clip;
     if (playing && !an) { an = graph.context.createAnalyser(); an.fftSize = 2048; an.smoothingTimeConstant = 0.8; graph.clip.connect(an); bins = new Uint8Array(an.frequencyBinCount); }
     if (playing) an.getByteFrequencyData(bins);

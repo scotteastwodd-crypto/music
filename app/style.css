@@ -698,8 +698,6 @@ html[data-theme="web"] #seek-tip, html[data-theme="guard"] #seek-tip { backgroun
 
 /* эквалайзер: лежит под содержимым плеера */
 #player { isolation: isolate; }
-#viz { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; opacity: .38; border-radius: inherit; }
-body.full-player #viz { opacity: .3; }
 
 
 /* ---------- верхняя панель и рамка окна (ПК) ---------- */
@@ -715,7 +713,7 @@ html[data-theme="web"], html[data-theme="guard"] { --frame2: #7a0d1a; --frame-sp
 html[data-theme="noir"], html[data-theme="crows"], html[data-theme="moon"], html[data-theme="ravens"] { --frame2: #5a5a64; --frame-speed: 16s; }
 html[data-theme="cover"] { --frame2: #ffffff; --frame-speed: 14s; }
 #titlebar, #win-frame { display: none; }
-html.has-titlebar #titlebar { display: flex; position: fixed; top: 0; left: 0; right: 0; height: 36px; z-index: 60; align-items: center; gap: 10px; padding: 0 150px 0 12px; background: linear-gradient(90deg, #0b0b10, color-mix(in srgb, var(--accent) 14%, #0b0b10) 50%, #0b0b10); -webkit-app-region: drag; user-select: none; overflow: hidden; }
+html.has-titlebar #titlebar { display: flex; position: fixed; top: 0; left: 0; right: 0; height: var(--tbh, 36px); z-index: 60; align-items: center; gap: 10px; padding: 0 var(--tbr, 150px) 0 12px; background: linear-gradient(90deg, #0b0b10, color-mix(in srgb, var(--accent) 14%, #0b0b10) 50%, #0b0b10); -webkit-app-region: drag; user-select: none; overflow: hidden; }
 html.has-titlebar #titlebar::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: linear-gradient(90deg, transparent, var(--accent), var(--frame2), transparent) 0 0 / 200% 100%; animation: tb-sweep var(--frame-speed) linear infinite; }
 @keyframes tb-sweep { to { background-position: -200% 0; } }
 html.has-titlebar #tb-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; color: #ffffffd9; }
@@ -726,16 +724,15 @@ body.tb-playing .tb-eq i:nth-child(2) { animation-duration: .65s; animation-dela
 body.tb-playing .tb-eq i:nth-child(3) { animation-duration: 1.1s; animation-delay: -.5s; }
 body.tb-playing .tb-eq i:nth-child(4) { animation-duration: .78s; animation-delay: -.1s; }
 @keyframes tb-bar { from { height: 20%; } to { height: 100%; } }
-html.has-titlebar body { padding-top: 36px; }
+html.has-titlebar body { padding-top: var(--tbh, 36px); }
 html.has-titlebar #win-frame { display: block; position: fixed; inset: 0; z-index: 59; pointer-events: none; border: 2px solid transparent; border-top-width: 0; border-radius: 0; background: conic-gradient(from var(--ang), var(--accent), transparent 22%, var(--frame2) 50%, transparent 72%, var(--accent)) border-box; -webkit-mask: linear-gradient(#000 0 0) padding-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; opacity: .85; animation: frame-spin var(--frame-speed) linear infinite; }
 @keyframes frame-spin { to { --ang: 360deg; } }
 html[data-theme="noir"].has-titlebar #win-frame, html[data-theme="crows"].has-titlebar #win-frame { animation-duration: 24s; opacity: .55; }
 html[data-theme="neon"].has-titlebar #win-frame { filter: drop-shadow(0 0 6px var(--accent)); }
 body.idle-anim #win-frame, body.idle-anim #titlebar::after { animation-play-state: paused; }
-html.has-titlebar #app { height: calc(100dvh - 36px); }
+html.has-titlebar #app { height: calc(100dvh - var(--tbh, 36px)); }
 
 body:not(.full-player) #player { position: relative; overflow: hidden; }
-body:not(.full-player) #viz { opacity: .3; }
 
 /* живая анимация эквалайзера в настройках */
 .eq-track { position: relative; display: grid; place-items: center; height: 130px; width: 28px; }
@@ -745,7 +742,7 @@ body:not(.full-player) #viz { opacity: .3; }
 
 .tb-logo { width: 20px; height: 20px; border-radius: 5px; flex: none; box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 50%, transparent); }
 html.has-titlebar #titlebar { padding-right: 0; }
-html.has-titlebar #tb-title { padding-right: 150px; }
+html.has-titlebar #tb-title { padding-right: var(--tbr, 150px); }
 
 /* выравнивание: строка «Треков: N · время» под заголовком, значения статистики без переноса, одинаковый шрифт у подборов громкости и басса */
 #main > .sub:not(.hint) { padding: 0 24px; }
@@ -786,3 +783,41 @@ html.has-titlebar #tb-title { padding-right: 150px; }
 .tune select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .tune select option { background: #16161d; color: #fff; }
 @media (min-width: 761px) { #player .tune { background: color-mix(in srgb, var(--accent) 9%, #ffffff08); } }
+
+
+/* ---------- настройки: сворачиваемые разделы ---------- */
+section.fold > h3 { position: relative; width: 100%; padding-right: 28px; cursor: pointer; user-select: none; }
+section.fold > h3::after { content: ""; position: absolute; right: 4px; top: 50%; width: 8px; height: 8px; margin-top: -6px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); transition: transform .2s var(--ease); }
+section.fold.closed > h3::after { transform: rotate(-45deg); margin-top: -4px; }
+section.fold.closed:not(.force) > :not(h3) { display: none; }
+section.fold.closed:not(.force) { gap: 0; }
+.set-search { margin: 4px 24px 8px; max-width: 560px; }
+@media (max-width: 760px) { .set-search { margin: 4px 16px 8px; } }
+
+/* ---------- компактный список (ПК) ---------- */
+@media (min-width: 761px) {
+  html.compact .row { grid-template-columns: 28px 36px minmax(0, 1fr) 40px 48px 40px; gap: 10px; padding: 2px 12px; }
+  html.compact .row .cover { width: 34px; height: 34px; font-size: 14px; }
+  html.compact .tracks .row { contain-intrinsic-size: auto 42px; }
+  html.compact .row .title { font-size: 14px; }
+  html.compact .row .sub { font-size: 12px; }
+}
+
+/* ---------- размер интерфейса (сайт и телефон; на ПК — масштаб окна) ---------- */
+html.scaled { zoom: var(--ui-zoom); }
+html.scaled #app { height: calc(100dvh / var(--ui-zoom)); }
+
+/* ---------- бегущая строка ---------- */
+#now-title.marq { text-overflow: clip; }
+#player.marq-on #now-title.marq { animation: marq var(--mqt, 10s) ease-in-out 1.2s infinite alternate; }
+@keyframes marq { 0%, 12% { text-indent: 0; } 88%, 100% { text-indent: var(--mq); } }
+
+/* ---------- размытая обложка в полном плеере (телефон) ---------- */
+#fp-bg { display: none; }
+@media (max-width: 760px) {
+  body.full-player #fp-bg.on { display: block; position: absolute; inset: -40px; z-index: -1; background: center / cover no-repeat; filter: blur(38px) saturate(1.3); transform: scale(1.15); opacity: .55; pointer-events: none; }
+  body.full-player #fp-bg.on::after { content: ""; position: absolute; inset: 0; background: linear-gradient(#0003, #000a 70%); }
+}
+
+/* ---------- плавная смена темы ---------- */
+::view-transition-group(root) { animation-duration: .5s; }

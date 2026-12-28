@@ -865,68 +865,6 @@ function showVolume(v) {
   volHudTimer = setTimeout(() => { hud.hidden = true; }, 1300);
 }
 
-// ---------- анимированный эквалайзер (полосы за плеером, цвет и вид — от темы) ----------
-(() => {
-  return; // полосы за плеером убраны по просьбе: анимация осталась только в настройках эквалайзера
-  const player = $('#player');
-  const cv = el('canvas', { id: 'viz' });
-  player.prepend(cv);
-  const ctx = cv.getContext('2d');
-  let raf = 0, last = 0, data = null, peaks = [];
-  const theme = () => document.documentElement.dataset.theme || 'classic';
-  const colour = () => getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#1ed760';
-  const active = () => !audio.paused && !document.hidden && graph?.analyser && (!isPhone() || document.body.classList.contains('full-player'));
-  function fit() {
-    const r = player.getBoundingClientRect(), k = Math.min(devicePixelRatio || 1, 2);
-    if (cv.width !== Math.round(r.width * k) || cv.height !== Math.round(r.height * k)) { cv.width = Math.round(r.width * k); cv.height = Math.round(r.height * k); }
-    return k;
-  }
-  function draw(t) {
-    raf = 0;
-    if (!active()) { ctx.clearRect(0, 0, cv.width, cv.height); return; }
-    raf = requestAnimationFrame(draw);
-    if (t - last < 33) return; // ~30 кадров в секунду
-    last = t;
-    const an = graph.analyser;
-    data = data || new Uint8Array(an.frequencyBinCount);
-    an.getByteFrequencyData(data);
-    const k = fit(), W = cv.width, H = cv.height, th = theme(), col = colour();
-    const n = isPhone() ? 28 : 56, bw = W / n;
-    ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = col; ctx.strokeStyle = col;
-    ctx.shadowColor = col; ctx.shadowBlur = th === 'neon' || th === 'throne' || th === 'stars' ? 14 * k : 0;
-    const usable = Math.floor(data.length * 0.8);
-    for (let i = 0; i < n; i++) {
-      const v = data[Math.floor((i / n) * usable)] / 255;
-      const h = Math.max(2 * k, Math.pow(v, 1.4) * H * 0.9);
-      peaks[i] = Math.max(h, (peaks[i] || 0) - H * 0.012);
-      const x = i * bw + bw * 0.18, w = bw * 0.64;
-      if (th === 'stars') { // звёздочки-вершины и тонкие лучи
-        ctx.globalAlpha = 0.35; ctx.fillRect(x + w * 0.4, H - h, Math.max(1, w * 0.2), h);
-        ctx.globalAlpha = 0.95; ctx.beginPath(); ctx.arc(x + w / 2, H - peaks[i], Math.max(1.5, w * 0.22), 0, 7); ctx.fill();
-      } else if (th === 'sakura' || th === 'roses' || th === 'butterfly') { // мягкие капсулы
-        ctx.globalAlpha = 0.8; ctx.beginPath(); ctx.roundRect(x, H - h, w, h, w / 2); ctx.fill();
-      } else if (th === 'noir' || th === 'crows' || th === 'moon') { // строгие тонкие линии
-        ctx.globalAlpha = 0.75; ctx.fillRect(x + w * 0.3, H - h, Math.max(1, w * 0.4), h);
-        ctx.fillRect(x, H - peaks[i] - 2 * k, w, 2 * k);
-      } else { // неон и остальные: блоки с градиентом и «падающей» верхушкой
-        const g = ctx.createLinearGradient(0, H, 0, H - h);
-        g.addColorStop(0, col + '33'); g.addColorStop(1, col);
-        ctx.fillStyle = g; ctx.globalAlpha = 0.9;
-        ctx.beginPath(); ctx.roundRect(x, H - h, w, h, Math.min(w / 3, 6 * k)); ctx.fill();
-        ctx.fillStyle = col; ctx.globalAlpha = 1; ctx.fillRect(x, H - peaks[i] - 3 * k, w, 2 * k);
-      }
-    }
-    ctx.globalAlpha = 1;
-  }
-  const kick = () => { if (!raf && active()) raf = requestAnimationFrame(draw); };
-  for (const ev of ['play', 'playing']) audio.addEventListener(ev, kick);
-  document.addEventListener('visibilitychange', kick);
-  new MutationObserver(kick).observe(document.body, { attributes: true, attributeFilter: ['class'] });
-  audio.addEventListener('pause', () => setTimeout(() => { if (!raf) ctx.clearRect(0, 0, cv.width, cv.height); }, 300));
-})();
-
-
 // ---------- ПК: своя верхняя панель и рамка окна, оформление берётся из темы ----------
 if (window.desktop) {
   document.documentElement.classList.add('has-titlebar');
@@ -948,3 +886,110 @@ if (window.desktop) {
   const playing = () => document.body.classList.toggle('tb-playing', !audio.paused);
   for (const ev of ['play', 'pause', 'ended', 'emptied']) audio.addEventListener(ev, playing);
 }
+
+
+// ---------- настройки: сворачиваемые разделы и поиск по ним ----------
+(() => {
+  const main = $('#main');
+  const state = () => { try { return JSON.parse(localStorage.setOpen || '{}'); } catch { return {}; } };
+  const DEFAULT_OPEN = ['Музыка', 'Тема', 'Вид'];
+  const isOpen = (title) => { const s = state(); return title in s ? s[title] : DEFAULT_OPEN.includes(title); };
+  const enhance = () => {
+    if (view.name !== 'settings' || main.querySelector('.set-search')) return;
+    const head = main.querySelector('header.top');
+    if (!head) return;
+    // раздел «Вид»: плотность списка (ПК) и размер интерфейса
+    const sections = [...main.querySelectorAll(':scope > section')].filter((s) => s.querySelector(':scope > h3'));
+    const themeSec = sections.find((s) => s.querySelector('h3').textContent === 'Тема');
+    const view2 = el('section', {}, el('h3', { textContent: 'Вид' }));
+    const sel = (opts, cur, on) => { const s = el('select', { className: 'pill' }, ...opts.map(([v, t]) => el('option', { value: v, textContent: t }))); s.value = String(cur); s.onchange = () => on(s.value); return s; };
+    if (!isPhone()) view2.append(sel([['off', 'Список: обычный'], ['on', 'Список: компактный']], localStorage.compact === 'on' ? 'on' : 'off', (v) => { localStorage.compact = v; applyLook(); }));
+    view2.append(sel([['0.9', 'Размер интерфейса: мелко'], ['1', 'Размер интерфейса: обычный'], ['1.1', 'Размер интерфейса: крупно'], ['1.25', 'Размер интерфейса: очень крупно']], uiScale(), (v) => { localStorage.uiScale = v; applyLook(); }));
+    if (themeSec) themeSec.after(view2); else head.after(view2);
+    const all = [...main.querySelectorAll(':scope > section')].filter((s) => s.querySelector(':scope > h3'));
+    for (const s of all) {
+      const h = s.querySelector(':scope > h3'), title = h.textContent;
+      s.classList.add('fold'); s.classList.toggle('closed', !isOpen(title));
+      h.tabIndex = 0; h.setAttribute('role', 'button');
+      const toggle = () => { s.classList.toggle('closed'); const st = state(); st[title] = !s.classList.contains('closed'); localStorage.setOpen = JSON.stringify(st); };
+      h.onclick = toggle; h.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } };
+    }
+    const box = el('input', { className: 'search small set-search', type: 'search', placeholder: 'Поиск по настройкам' });
+    box.oninput = () => {
+      const q = box.value.trim().toLowerCase();
+      for (const s of all) { const hit = !q || s.textContent.toLowerCase().includes(q); s.style.display = hit ? '' : 'none'; s.classList.toggle('force', !!q && hit); }
+    };
+    head.after(box);
+  };
+  new MutationObserver(enhance).observe(main, { childList: true });
+  enhance();
+})();
+
+// ---------- вид: плотность списка (ПК) и размер интерфейса ----------
+const uiScale = () => { const v = Number(localStorage.uiScale); return [0.9, 1, 1.1, 1.25].includes(v) ? v : 1; };
+function applyLook() {
+  const root = document.documentElement;
+  root.classList.toggle('compact', localStorage.compact === 'on' && !isPhone());
+  const z = uiScale();
+  if (window.desktop?.zoom) { window.desktop.zoom(z); root.style.removeProperty('--ui-zoom'); } // на ПК масштабирует сама программа
+  else if (z === 1) root.style.removeProperty('--ui-zoom');
+  else root.style.setProperty('--ui-zoom', String(z));
+  root.classList.toggle('scaled', !window.desktop?.zoom && z !== 1);
+  root.style.setProperty('--tbh', (36 / z) + 'px'); root.style.setProperty('--tbr', (150 / z) + 'px'); // верхняя панель ПК: кнопки окна не масштабируются
+}
+applyLook();
+addEventListener('resize', () => { const c = localStorage.compact === 'on' && !isPhone(); if (document.documentElement.classList.contains('compact') !== c) applyLook(); });
+
+// ---------- бегущая строка для длинного названия трека ----------
+(() => {
+  const title = $('#now-title');
+  if (!title) return;
+  const player = $('#player');
+  const measure = () => {
+    title.classList.remove('marq');
+    title.style.removeProperty('--mq'); title.style.removeProperty('--mqt');
+    const over = title.scrollWidth - title.clientWidth;
+    if (over > 6) {
+      title.style.setProperty('--mq', '-' + (over + 12) + 'px');
+      title.style.setProperty('--mqt', Math.max(6, over / 40 + 4).toFixed(1) + 's');
+      title.classList.add('marq');
+    }
+  };
+  let t = 0;
+  const later = () => { clearTimeout(t); t = setTimeout(measure, 120); };
+  new MutationObserver(later).observe(title, { childList: true, characterData: true, subtree: true });
+  new MutationObserver(later).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+  addEventListener('resize', later);
+  const run = () => player.classList.toggle('marq-on', !audio.paused && !document.hidden);
+  for (const ev of ['play', 'pause', 'emptied']) audio.addEventListener(ev, run);
+  document.addEventListener('visibilitychange', run);
+})();
+
+// ---------- полный плеер на телефоне: размытая обложка вместо фона ----------
+(() => {
+  const player = $('#player');
+  const bg = el('div', { id: 'fp-bg' });
+  player.prepend(bg);
+  let shown = null;
+  const sync = () => {
+    if (!document.body.classList.contains('full-player')) return;
+    const url = coverUrl(byId(current)) || '';
+    if (url === shown) return;
+    shown = url;
+    bg.style.backgroundImage = url ? 'url("' + url + '")' : '';
+    bg.classList.toggle('on', !!url);
+  };
+  audio.addEventListener('loadstart', sync);
+  new MutationObserver(sync).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+})();
+
+// ---------- плавная смена темы (кроссфейд всего окна) ----------
+(() => {
+  const original = applyTheme;
+  let ready = false;
+  setTimeout(() => { ready = true; }, 1500);
+  applyTheme = function () {
+    if (!ready || !document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) return original();
+    document.startViewTransition(() => { original(); });
+  };
+})();
