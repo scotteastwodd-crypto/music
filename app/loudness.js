@@ -139,7 +139,10 @@ function buildGraph() {
   eq.reduce((from, filter) => from.connect(filter), mix).connect(limiter).connect(trim).connect(low).connect(clip).connect(context.destination);
   // после звонка или чужого видео система может приостановить звук: просыпаемся вместе с плеером
   context.onstatechange = () => { if (context.state !== 'running' && !audio.paused) context.resume().catch(() => {}); };
-  graph = { context, gain, mix, trim, low, clip, fade, eq, total: 1 };
+  const analyser = context.createAnalyser(); // для эквалайзера-анимации: только слушает, звук не меняет
+  analyser.fftSize = 128; analyser.smoothingTimeConstant = 0.78;
+  limiter.connect(analyser);
+  graph = { context, gain, mix, trim, low, clip, fade, eq, analyser, total: 1 };
 }
 
 // Уровень громкости трека: считаем один раз и запоминаем (он синхронизируется на другие устройства).

@@ -416,7 +416,7 @@ function nudgeVolume(by) {
   const slider = $('#volume');
   slider.value = Math.max(0, Math.min(100, Number(slider.value) + by));
   slider.dispatchEvent(new Event('input'));
-  toast(`Громкость ${slider.value}%`);
+  showVolume(Number(slider.value));
 }
 const seekBy = (seconds) => { if (audio.duration) audio.currentTime = Math.max(0, Math.min(audio.duration - 0.5, audio.currentTime + seconds)); };
 
@@ -846,3 +846,103 @@ audio.addEventListener('play', () => {
 setInterval(() => {
   document.body.classList.toggle('idle-anim', typeof quietFor === 'function' && audio.paused && quietFor(60000));
 }, 5000);
+
+
+// ---------- красивая шкала громкости вместо надписи «Громкость N%» (стиль зависит от темы) ----------
+let volHudTimer = 0;
+function showVolume(v) {
+  let hud = $('#vol-hud');
+  if (!hud) {
+    hud = el('div', { id: 'vol-hud', hidden: true }, el('span', { className: 'vh-icon' }), el('div', { className: 'vh-track' }, el('i', { className: 'vh-fill' })));
+    document.body.append(hud);
+  }
+  hud.querySelector('.vh-icon').textContent = v === 0 ? '🔇' : v < 35 ? '🔈' : v < 70 ? '🔉' : '🔊';
+  hud.style.setProperty('--v', v + '%');
+  hud.hidden = false;
+  hud.classList.remove('pop'); void hud.offsetWidth; hud.classList.add('pop');
+  clearTimeout(volHudTimer);
+  volHudTimer = setTimeout(() => { hud.hidden = true; }, 1300);
+}
+
+// ---------- анимированный эквалайзер (полосы за плеером, цвет и вид — от темы) ----------
+(() => {
+  const player = $('#player');
+  const cv = el('canvas', { id: 'viz' });
+  player.prepend(cv);
+  const ctx = cv.getContext('2d');
+  let raf = 0, last = 0, data = null, peaks = [];
+  const theme = () => document.documentElement.dataset.theme || 'classic';
+  const colour = () => getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#1ed760';
+  const active = () => !audio.paused && !document.hidden && graph?.analyser && (!isPhone() || document.body.classList.contains('full-player'));
+  function fit() {
+    const r = player.getBoundingClientRect(), k = Math.min(devicePixelRatio || 1, 2);
+    if (cv.width !== Math.round(r.width * k) || cv.height !== Math.round(r.height * k)) { cv.width = Math.round(r.width * k); cv.height = Math.round(r.height * k); }
+    return k;
+  }
+  function draw(t) {
+    raf = 0;
+    if (!active()) { ctx.clearRect(0, 0, cv.width, cv.height); return; }
+    raf = requestAnimationFrame(draw);
+    if (t - last < 33) return; // ~30 кадров в секунду
+    last = t;
+    const an = graph.analyser;
+    data = data || new Uint8Array(an.frequencyBinCount);
+    an.getByteFrequencyData(data);
+    const k = fit(), W = cv.width, H = cv.height, th = theme(), col = colour();
+    const n = isPhone() ? 28 : 56, bw = W / n;
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = col; ctx.strokeStyle = col;
+    ctx.shadowColor = col; ctx.shadowBlur = th === 'neon' || th === 'throne' || th === 'stars' ? 14 * k : 0;
+    const usable = Math.floor(data.length * 0.8);
+    for (let i = 0; i < n; i++) {
+      const v = data[Math.floor((i / n) * usable)] / 255;
+      const h = Math.max(2 * k, Math.pow(v, 1.4) * H * 0.9);
+      peaks[i] = Math.max(h, (peaks[i] || 0) - H * 0.012);
+      const x = i * bw + bw * 0.18, w = bw * 0.64;
+      if (th === 'stars') { // звёздочки-вершины и тонкие лучи
+        ctx.globalAlpha = 0.35; ctx.fillRect(x + w * 0.4, H - h, Math.max(1, w * 0.2), h);
+        ctx.globalAlpha = 0.95; ctx.beginPath(); ctx.arc(x + w / 2, H - peaks[i], Math.max(1.5, w * 0.22), 0, 7); ctx.fill();
+      } else if (th === 'sakura' || th === 'roses' || th === 'butterfly') { // мягкие капсулы
+        ctx.globalAlpha = 0.8; ctx.beginPath(); ctx.roundRect(x, H - h, w, h, w / 2); ctx.fill();
+      } else if (th === 'noir' || th === 'crows' || th === 'moon') { // строгие тонкие линии
+        ctx.globalAlpha = 0.75; ctx.fillRect(x + w * 0.3, H - h, Math.max(1, w * 0.4), h);
+        ctx.fillRect(x, H - peaks[i] - 2 * k, w, 2 * k);
+      } else { // неон и остальные: блоки с градиентом и «падающей» верхушкой
+        const g = ctx.createLinearGradient(0, H, 0, H - h);
+        g.addColorStop(0, col + '33'); g.addColorStop(1, col);
+        ctx.fillStyle = g; ctx.globalAlpha = 0.9;
+        ctx.beginPath(); ctx.roundRect(x, H - h, w, h, Math.min(w / 3, 6 * k)); ctx.fill();
+        ctx.fillStyle = col; ctx.globalAlpha = 1; ctx.fillRect(x, H - peaks[i] - 3 * k, w, 2 * k);
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+  const kick = () => { if (!raf && active()) raf = requestAnimationFrame(draw); };
+  for (const ev of ['play', 'playing']) audio.addEventListener(ev, kick);
+  document.addEventListener('visibilitychange', kick);
+  new MutationObserver(kick).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+  audio.addEventListener('pause', () => setTimeout(() => { if (!raf) ctx.clearRect(0, 0, cv.width, cv.height); }, 300));
+})();
+
+
+// ---------- ПК: своя верхняя панель и рамка окна, оформление берётся из темы ----------
+if (window.desktop) {
+  document.documentElement.classList.add('has-titlebar');
+  const bar = el('div', { id: 'titlebar' },
+    el('span', { className: 'tb-eq' }, el('i'), el('i'), el('i'), el('i')),
+    el('span', { id: 'tb-title', textContent: 'Моя музыка' }));
+  const frame = el('div', { id: 'win-frame' });
+  document.body.prepend(bar, frame);
+  const sync = () => { $('#tb-title').textContent = document.title || 'Моя музыка'; };
+  new MutationObserver(sync).observe(document.querySelector('title'), { childList: true, characterData: true, subtree: true });
+  const paint = () => {
+    const css = getComputedStyle(document.documentElement);
+    const ok = (c) => /^#[0-9a-f]{6}$/i.test(c);
+    const sym = css.getPropertyValue('--accent').trim();
+    window.desktop.titlebar?.('#0b0b10', ok(sym) ? sym : '#ffffff');
+  };
+  new MutationObserver(paint).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'style'] });
+  paint(); sync();
+  const playing = () => document.body.classList.toggle('tb-playing', !audio.paused);
+  for (const ev of ['play', 'pause', 'ended', 'emptied']) audio.addEventListener(ev, playing);
+}

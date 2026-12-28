@@ -674,3 +674,62 @@ body.idle-anim #backdrop *, body.idle-anim .blob, body.idle-anim .star, body.idl
   body.full-player #now-cover { max-height: 38vh; }
   body.full-player #player { gap: 14px; padding-bottom: 16px; }
 }
+
+
+/* шкала громкости и подсказка перемотки: вид берётся из темы (--accent, --dl-radius, --dl-edge, --dl-glow, --dl-fill) */
+#vol-hud { position: fixed; left: 50%; bottom: 120px; translate: -50% 0; z-index: 30; display: flex; align-items: center; gap: 12px; padding: 12px 18px; min-width: 210px; border-radius: var(--dl-radius, 16px); background: #0b0b10e6; border: 1px solid var(--dl-edge, #ffffff26); box-shadow: var(--dl-glow, 0 8px 30px #0008); backdrop-filter: blur(12px); pointer-events: none; }
+#vol-hud[hidden] { display: none; }
+#vol-hud.pop { animation: vol-pop .18s var(--ease); }
+@keyframes vol-pop { from { transform: scale(.94); opacity: .6; } }
+#vol-hud .vh-icon { font-size: 20px; width: 24px; text-align: center; }
+#vol-hud .vh-track { flex: 1; height: 8px; border-radius: 99px; background: #ffffff22; overflow: hidden; }
+#vol-hud .vh-fill { display: block; height: 100%; width: var(--v, 0%); border-radius: inherit; background: var(--dl-fill, var(--accent)); box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 60%, transparent); transition: width .12s ease-out; }
+html[data-theme="noir"] #vol-hud .vh-track, html[data-theme="crows"] #vol-hud .vh-track { height: 3px; border-radius: 0; }
+html[data-theme="stars"] #vol-hud .vh-fill { background-image: linear-gradient(90deg, #2a6fa8, var(--accent), #fff); }
+html[data-theme="sakura"] #vol-hud, html[data-theme="roses"] #vol-hud { background: #2a1838ee; }
+html[data-theme="web"] #vol-hud, html[data-theme="guard"] #vol-hud { background: #1a0509ee; }
+@media (max-width: 760px) { #vol-hud { bottom: 170px; } }
+
+#seek-tip { padding: 4px 10px; border-radius: min(var(--dl-radius, 8px), 12px); background: #0b0b10e6; border: 1px solid var(--dl-edge, #ffffff26); box-shadow: var(--dl-glow, 0 4px 14px #0007); color: var(--accent); font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: .03em; backdrop-filter: blur(8px); }
+#seek-tip::after { content: ""; position: absolute; left: 20px; bottom: -5px; width: 8px; height: 8px; transform: rotate(45deg); background: inherit; border-right: 1px solid var(--dl-edge, #ffffff26); border-bottom: 1px solid var(--dl-edge, #ffffff26); }
+html[data-theme="noir"] #seek-tip, html[data-theme="crows"] #seek-tip { color: #fff; font-family: ui-monospace, Consolas, monospace; }
+html[data-theme="sakura"] #seek-tip, html[data-theme="roses"] #seek-tip { background: #2a1838ee; }
+html[data-theme="web"] #seek-tip, html[data-theme="guard"] #seek-tip { background: #1a0509ee; }
+
+/* эквалайзер: лежит под содержимым плеера */
+#player { isolation: isolate; }
+#viz { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; opacity: .38; border-radius: inherit; }
+body.full-player #viz { opacity: .3; }
+
+
+/* ---------- верхняя панель и рамка окна (ПК) ---------- */
+@property --ang { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+html { --frame2: #4cc3ff; --frame-speed: 9s; }
+html[data-theme="neon"] { --frame2: #7b2cbf; --frame-speed: 5s; }
+html[data-theme="stars"] { --frame2: #ffffff; --frame-speed: 12s; }
+html[data-theme="sakura"] { --frame2: #ffd0ea; --frame-speed: 10s; }
+html[data-theme="roses"] { --frame2: #a8446f; --frame-speed: 11s; }
+html[data-theme="butterfly"] { --frame2: #8a7cc9; --frame-speed: 11s; }
+html[data-theme="throne"] { --frame2: #1f6f88; --frame-speed: 7s; }
+html[data-theme="web"], html[data-theme="guard"] { --frame2: #7a0d1a; --frame-speed: 6s; }
+html[data-theme="noir"], html[data-theme="crows"], html[data-theme="moon"], html[data-theme="ravens"] { --frame2: #5a5a64; --frame-speed: 16s; }
+html[data-theme="cover"] { --frame2: #ffffff; --frame-speed: 14s; }
+#titlebar, #win-frame { display: none; }
+html.has-titlebar #titlebar { display: flex; position: fixed; top: 0; left: 0; right: 0; height: 36px; z-index: 60; align-items: center; gap: 10px; padding: 0 150px 0 12px; background: linear-gradient(90deg, #0b0b10, color-mix(in srgb, var(--accent) 14%, #0b0b10) 50%, #0b0b10); -webkit-app-region: drag; user-select: none; overflow: hidden; }
+html.has-titlebar #titlebar::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: linear-gradient(90deg, transparent, var(--accent), var(--frame2), transparent) 0 0 / 200% 100%; animation: tb-sweep var(--frame-speed) linear infinite; }
+@keyframes tb-sweep { to { background-position: -200% 0; } }
+html.has-titlebar #tb-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; color: #ffffffd9; }
+.tb-eq { display: inline-flex; align-items: flex-end; gap: 2px; height: 14px; width: 18px; }
+.tb-eq i { flex: 1; height: 30%; border-radius: 1px; background: var(--accent); }
+body.tb-playing .tb-eq i { animation: tb-bar .9s ease-in-out infinite alternate; }
+body.tb-playing .tb-eq i:nth-child(2) { animation-duration: .65s; animation-delay: -.2s; }
+body.tb-playing .tb-eq i:nth-child(3) { animation-duration: 1.1s; animation-delay: -.5s; }
+body.tb-playing .tb-eq i:nth-child(4) { animation-duration: .78s; animation-delay: -.1s; }
+@keyframes tb-bar { from { height: 20%; } to { height: 100%; } }
+html.has-titlebar body { padding-top: 36px; }
+html.has-titlebar #win-frame { display: block; position: fixed; inset: 0; z-index: 59; pointer-events: none; border: 2px solid transparent; border-top-width: 0; border-radius: 0; background: conic-gradient(from var(--ang), var(--accent), transparent 22%, var(--frame2) 50%, transparent 72%, var(--accent)) border-box; -webkit-mask: linear-gradient(#000 0 0) padding-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; opacity: .85; animation: frame-spin var(--frame-speed) linear infinite; }
+@keyframes frame-spin { to { --ang: 360deg; } }
+html[data-theme="noir"].has-titlebar #win-frame, html[data-theme="crows"].has-titlebar #win-frame { animation-duration: 24s; opacity: .55; }
+html[data-theme="neon"].has-titlebar #win-frame { filter: drop-shadow(0 0 6px var(--accent)); }
+body.idle-anim #win-frame, body.idle-anim #titlebar::after { animation-play-state: paused; }
+html.has-titlebar #app { height: calc(100dvh - 36px); }
