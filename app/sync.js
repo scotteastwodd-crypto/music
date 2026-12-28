@@ -16,6 +16,7 @@ const loadScript = (src) => new Promise((ok, fail) => {
 });
 
 const signedIn = () => token && Date.now() < tokenUntil;
+let autoRun = false; // идёт тихая автосинхронизация (без вопросов человеку)
 let pickAccount = false; // в веб-версии: показать окно выбора аккаунта, а не входить в запомненный
 
 // На сайте пропуск Google живёт час: держим его, чтобы не входить заново после каждого перезапуска.
@@ -234,6 +235,21 @@ async function sync(remote = drive, progress = () => {}) {
     for (const kind of ['audio', 'cover']) {
       const file = find(kind, id);
       if (file) await remote.trash(file.id);
+    }
+  }
+
+  // Первая большая загрузка на Диск, где музыки плеера ещё нет, молча не делается: сначала человек подтверждает, на какой аккаунт и сколько.
+  const driveEmail = String(localStorage.driveUser || '').toLowerCase();
+  const trusted = () => (localStorage.driveTrusted || '').split(',').includes(driveEmail);
+  if (index || files.some((f) => f.appProperties?.kind === 'audio')) { // на этом Диске библиотека уже есть: это обычная работа
+    if (driveEmail && !trusted()) localStorage.driveTrusted = [...new Set([...(localStorage.driveTrusted || '').split(',').filter(Boolean), driveEmail])].join(',');
+  } else {
+    const fresh = mergedTracks.filter((t) => !t.remote && onDevice.has(t.id) && !find('audio', t.id));
+    if ((fresh.length || mergedTracks.length) && driveEmail && !trusted()) {
+      if (autoRun) throw new Error(`На Диске ${driveEmail} ещё нет музыки плеера. Автоматически выкладывать музыку (${mergedTracks.length} треков в плеере) не буду: нажми «Синхронизировать» и подтверди`);
+      const gb = fresh.reduce((sum, t) => sum + storedSize(t), 0);
+      if (!await ask(`Выложить музыку (${fresh.length} новых треков, ${mb(gb)}) на Google Диск ${driveEmail}? Если это не тот аккаунт, нажми «Отмена» и войди под нужным.`, '', false)) throw new Error('Загрузка на Диск отменена');
+      localStorage.driveTrusted = [...new Set([...(localStorage.driveTrusted || '').split(',').filter(Boolean), driveEmail])].join(',');
     }
   }
 

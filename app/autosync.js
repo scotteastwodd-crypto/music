@@ -19,6 +19,7 @@ async function syncQuietly() {
   if (syncing || compressing) return scheduleSync();
   syncing = true;
   autoDirty = false;
+  autoRun = true;
   try {
     await signIn(true);
     let changed = await sync(drive);
@@ -35,6 +36,7 @@ async function syncQuietly() {
     console.warn('Автосинхронизация не прошла:', e.message);
   } finally {
     syncing = false;
+    autoRun = false;
   }
 }
 
