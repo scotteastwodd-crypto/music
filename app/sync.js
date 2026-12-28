@@ -307,8 +307,9 @@ async function sync(remote = drive, progress = () => {}) {
     let have = cover ? String(local.coverHave ?? local.coverVersion ?? 0) : '';
     const remoteCover = find('cover', track.id);
     const remoteVersion = remoteCover ? String(remoteCover.appProperties?.version || 0) : '';
-    if (cover && !track.remote && have === wanted && remoteVersion !== wanted) {
-      await remote.upload(cover, `обложка ${track.title}`, { kind: 'cover', trackId: track.id, version: wanted }, remoteCover?.id, parentFor('cover'));
+    const bigOnDrive = remoteCover && remoteVersion === wanted && remoteCover.appProperties?.small !== '1' && Number(remoteCover.size) > 150000;
+    if (cover && !track.remote && have === wanted && (remoteVersion !== wanted || bigOnDrive)) {
+      await remote.upload(await driveCover(cover), `обложка ${track.title}`, { kind: 'cover', trackId: track.id, version: wanted, small: '1' }, remoteCover?.id, parentFor('cover'));
     } else if (remoteCover && remoteVersion === wanted && have !== wanted) {
       cover = await remote.download(remoteCover.id);
       have = wanted;
@@ -377,7 +378,11 @@ async function fetchAudio(id, remote = drive, files) {
 // ---------- то, что вызывается из интерфейса ----------
 async function withDrive(work) {
   if (!CONFIG.clientId && !window.desktop) return toast('Google Диск ещё не настроен: см. файл НАСТРОЙКА.md');
-  if (syncing) return toast('Подожди, предыдущая операция ещё идёт');
+  if (syncing && !autoRun) return toast('Подожди, предыдущая операция ещё идёт');
+  if (syncing) { // идёт тихая фоновая синхронизация: дожидаемся её, а не отказываем
+    toast('Фоновая синхронизация ещё идёт, твоё действие начнётся сразу после неё');
+    while (syncing) await new Promise((ok) => setTimeout(ok, 700));
+  }
   syncing = true;
   try {
     await signIn();
@@ -389,6 +394,21 @@ async function withDrive(work) {
   } finally {
     syncing = false;
   }
+}
+
+// Обложки в файлах бывают по несколько МБ. На Диск кладём уменьшенную (до 600 px, JPEG): на экране различия нет, а весит в десятки раз меньше.
+async function driveCover(blob) {
+  try {
+    if (blob.size < 120000) return blob;
+    const bmp = await createImageBitmap(blob);
+    const k = Math.min(1, 600 / Math.max(bmp.width, bmp.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bmp.width * k));
+    canvas.height = Math.max(1, Math.round(bmp.height * k));
+    canvas.getContext('2d').drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    const out = await new Promise((ok) => canvas.toBlob(ok, 'image/jpeg', 0.85));
+    return out && out.size < blob.size ? out : blob;
+  } catch { return blob; }
 }
 
 // ---------- уборка на Диске ----------
