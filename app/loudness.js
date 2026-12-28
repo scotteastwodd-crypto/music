@@ -71,7 +71,7 @@ function applyVolume() {
   const level = normalizing() ? levelGain(Number.isFinite(track?.level) ? track.level : TYPICAL_LEVEL) : 1; // у полной тишины уровень не число
   // поднятый басс добавляет громкости: немного убавляем общий уровень, чтобы не упираться в ограничитель
   const total = level * boost * eqHeadroom();
-  if (!graph && (total > 1.001 || bass > 0 || crossfadeSeconds() || eqOn())) buildGraph();
+  if (!graph && (total > 1.001 || bass > 0 || sub > 0 || crossfadeSeconds() || eqOn())) buildGraph();
   if (!graph) {
     audio.volume = Math.min(1, userVolume * total);
     return;
@@ -99,7 +99,45 @@ const SOFT_CLIP = (() => {
   }
   return curve;
 })();
-const bassTrim = () => (bass ? 10 ** (-bass * 0.4 / 20) / 2 : 1);
+// Сабвуфер: отдельная полоса ниже ~80 Гц усиливается ПАРАЛЛЕЛЬНО основному звуку и ограничивается своим компрессором,
+// поэтому нижние ноты становятся глубже и сильнее, а середина и верх не искажаются.
+const SUBS = [[0, 'Выключен'], [1, 'Мягкий (+6 дБ глубже)'], [2, 'Средний (+9 дБ)'], [3, 'Мощный (+12 дБ, как в машине)']];
+let sub = Number(localStorage.sub || 0);
+const SUB_HEADROOM = [0, 1.5, 2.5, 3.5]; // дБ запаса в основном звуке, чтобы сумма не упёрлась в потолок
+const bassTrim = () => (bass ? 10 ** (-bass * 0.4 / 20) / 2 : 1) * 10 ** (-SUB_HEADROOM[sub] / 20);
+
+function subStages(context) {
+  const lp1 = context.createBiquadFilter();
+  const lp2 = context.createBiquadFilter();
+  for (const f of [lp1, lp2]) { f.type = 'lowpass'; f.frequency.value = 80; f.Q.value = 0.707; } // 24 дБ/окт: выше 80 Гц почти ничего не пропускаем
+  const gain = context.createGain();
+  gain.gain.value = sub;
+  const comp = context.createDynamicsCompressor(); // держит только саб-полосу, без искажений
+  comp.threshold.value = -14;
+  comp.knee.value = 6;
+  comp.ratio.value = 10;
+  comp.attack.value = 0.004;
+  comp.release.value = 0.18;
+  lp1.connect(lp2).connect(gain).connect(comp);
+  const master = context.createGain();
+  const guard = context.createDynamicsCompressor(); // страховка на выходе: сумма никогда не превысит потолок
+  guard.threshold.value = -1;
+  guard.knee.value = 0;
+  guard.ratio.value = 20;
+  guard.attack.value = 0.002;
+  guard.release.value = 0.1;
+  comp.connect(master);
+  master.connect(guard).connect(context.destination);
+  return { subIn: lp1, subGain: gain, master };
+}
+
+function setSub(g, at) {
+  g.subGain.gain.setTargetAtTime(sub, at, 0.12);
+  if (!!sub !== !!g.subOn) { // когда саб выключен, его цепочку отключаем совсем, чтобы не тратить заряд
+    if (sub) g.limiter.connect(g.subIn); else g.limiter.disconnect(g.subIn);
+    g.subOn = !!sub;
+  }
+}
 
 function bassStages(context) {
   const trim = context.createGain();
@@ -119,6 +157,7 @@ function setBass({ trim, low, clip }, at) {
   if (clip.curve === null ? curve !== null : curve === null) clip.curve = curve;
   trim.gain.setTargetAtTime(bassTrim(), at, 0.03);
   low.gain.setTargetAtTime(bass, at, 0.12);
+  if (graph && graph.subIn) setSub(graph, at);
 }
 
 function buildGraph() {
@@ -136,10 +175,12 @@ function buildGraph() {
   const fade = context.createGain(); // плавный переход между треками (crossfade.js)
   const eq = eqFilters(context);
   context.createMediaElementSource(audio).connect(fade).connect(gain).connect(mix);
-  eq.reduce((from, filter) => from.connect(filter), mix).connect(limiter).connect(trim).connect(low).connect(clip).connect(context.destination);
+  const { subIn, subGain, master } = subStages(context);
+  eq.reduce((from, filter) => from.connect(filter), mix).connect(limiter).connect(trim).connect(low).connect(clip).connect(master);
+  if (sub) limiter.connect(subIn);
   // после звонка или чужого видео система может приостановить звук: просыпаемся вместе с плеером
   context.onstatechange = () => { if (context.state !== 'running' && !audio.paused) context.resume().catch(() => {}); };
-  graph = { context, gain, mix, trim, low, clip, fade, eq, total: 1 };
+  graph = { context, gain, mix, trim, low, clip, fade, eq, total: 1, limiter, subIn, subGain, subOn: !!sub };
 }
 
 // Уровень громкости трека: считаем один раз и запоминаем (он синхронизируется на другие устройства).
@@ -201,6 +242,20 @@ function bassSelect() {
     localStorage.bass = bass;
     applyVolume();
     if (typeof syncQuickBass === 'function') syncQuickBass();
+  };
+  return select;
+}
+
+function subSelect() {
+  if (IOS) return null; // на iPhone звук обрабатывается заранее, саб там недоступен
+  const select = el('select', { className: 'pill', title: 'Сабвуфер: глубокий чистый низ без искажений' },
+    ...SUBS.map(([value, text]) => el('option', { value, textContent: `Сабвуфер: ${text}` })));
+  select.value = sub;
+  select.onchange = () => {
+    sub = Number(select.value);
+    localStorage.sub = sub;
+    applyVolume();
+    if (sub) toast('Сабвуфер включён. Лучше слышно в наушниках и на колонках: динамик телефона глубокий бас не воспроизводит');
   };
   return select;
 }
