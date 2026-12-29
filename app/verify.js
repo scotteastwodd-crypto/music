@@ -33,6 +33,7 @@ async function verCheck(t) {
   const matches = out.filter((r) => r.dur && dlScore(term, r) >= 0.85);
   if (!matches.length) return { v: 'unk' };
   const diff = (r) => Math.abs(r.dur / 1000 - t.duration);
+  const closest = matches.slice().sort((a, b) => diff(a) - diff(b))[0];
   const explicit = matches.filter((r) => r.explicit).sort((a, b) => diff(a) - diff(b));
   // есть версия без цензуры (explicit)
   if (explicit.length) {
@@ -44,9 +45,9 @@ async function verCheck(t) {
       const pick = explicit[0];
       return { v: 'cens', d: Math.round(pick.dur / 1000), pick, ver: VER_REV };
     }
-    if (same) return { v: 'ok', ex: 1, ver: VER_REV };
+    if (same) return { v: 'ok', ex: 1, ver: VER_REV, pick: closest };
   }
-  if (matches.some((r) => diff(r) <= VER_TOL)) return { v: 'ok', ver: VER_REV };
+  if (matches.some((r) => diff(r) <= VER_TOL)) return { v: 'ok', ver: VER_REV, pick: closest };
   // подходящая версия не нашлась: предлагаем ближайшую, предпочитая explicit
   const pool = explicit.length ? explicit : matches.slice().sort((a, b) => diff(a) - diff(b));
   const best = pool[0];
@@ -58,6 +59,7 @@ async function verifyAll(again = false) {
   const list = tracks.filter((t) => onDevice.has(t.id) && t.duration && (again || !t.chk || t.chk.v === 'err' || (t.chk.v !== 'keep' && (t.chk.ver || 1) < VER_REV)));
   if (!list.length) return toast('Все треки уже проверены. Кнопка «Перепроверить заново» проверит их ещё раз');
   Object.assign(VER, { running: true, stop: false, done: 0, total: list.length, note: '' });
+  let fixed = 0;
   verPaint();
   for (const t of list) {
     if (VER.stop) break;
@@ -65,7 +67,14 @@ async function verifyAll(again = false) {
       const keep = t.chk?.v === 'keep';
       const r = await verCheck(t);
       if (byId(t.id) !== t) continue; // пока шла проверка, трек удалили
-      if (!keep) { t.chk = { ...r, at: Date.now() }; await done(store('tracks', 'readwrite').put(t)); } // без отметки «изменён»
+      if (!keep) {
+        t.chk = { ...r, at: Date.now() };
+        // заодно чиним: пустой или явно не тот исполнитель — берём из каталога; название чистим от приписок сайтов
+        if (r.pick && (unknownArtist(t) || wordLike(sound(t.artist), sound(r.pick.artist)) < 0.5)) { t.artist = cleanName(r.pick.artist); fixed++; }
+        const next = cleanedTrack(t);
+        if (next) Object.assign(t, next);
+        await done(store('tracks', 'readwrite').put(t)); // без отметки «изменён»
+      }
     } catch (e) {
       console.warn(e);
       VER.note = 'нет связи с каталогом';
@@ -79,7 +88,7 @@ async function verifyAll(again = false) {
   verPaint();
   render();
   const n = verBad().length;
-  toast(VER.stop ? `Проверка остановлена (${VER.done} из ${VER.total})` : n ? `Проверка закончена: подозрительных треков ${n}` : 'Проверка закончена: всё сходится');
+  toast(VER.stop ? `Проверка остановлена (${VER.done} из ${VER.total})` : (n || fixed) ? `Проверка закончена: подозрительных ${n}${fixed ? `, поправлен исполнитель/название у ${fixed}` : ''}` : 'Проверка закончена: всё сходится');
 }
 
 function verPaint() {
