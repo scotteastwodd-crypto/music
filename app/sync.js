@@ -186,13 +186,17 @@ const drive = {
   async trash(id) {
     await call(`${API}/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{"trashed":true}' });
   },
+  // насовсем: файлы в корзине Диска всё равно занимают место
+  async remove(id) {
+    await call(`${API}/${id}`, { method: 'DELETE' });
+  },
 };
 
 // ---------- удалённые записи ----------
 const deletions = () => JSON.parse(localStorage[deletedKey] || '{}');
 function markDeleted(id) {
   localStorage[deletedKey] = JSON.stringify({ ...deletions(), [id]: Date.now() });
-  scheduleSync();
+  scheduleSync(1500);
 }
 
 // Объединение двух списков: побеждает более свежая запись, удалённое не возвращается.
@@ -250,7 +254,7 @@ async function sync(remote = drive, progress = () => {}) {
     await done(store('playlists', 'readwrite').delete(id));
     for (const kind of ['audio', 'cover']) {
       const file = find(kind, id);
-      if (file) await remote.trash(file.id);
+      if (file) { try { await (remote.remove || remote.trash).call(remote, file.id); } catch { await remote.trash(file.id); } }
     }
   }
 

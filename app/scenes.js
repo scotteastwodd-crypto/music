@@ -32,6 +32,7 @@ function startScene(name, holder) {
   const loop = (now) => {
     frame = requestAnimationFrame(loop);
     if (document.hidden) { last = now; return; } // свёрнуто или в трее — вообще не рисуем
+    if (document.body.classList.contains('fp-opening')) { last = now; return; } // плеер разворачивается: не мешаем анимации
     // ~30 кадров; на телефоне 24, а если ничего не трогали больше минуты и музыка на паузе — 8 (экономим батарею)
     const resting = typeof quietFor === 'function' && audio.paused && quietFor(60000);
     const gap = resting ? 125 : Math.min(phone.matches ? 50 : 33, Math.max(15, cost * 2.2));

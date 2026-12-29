@@ -881,3 +881,9 @@ html.android #app { height: 100dvh !important; }
 
 /* телефон: тяжёлое размытое «дыхание» обложки отключено, остальные анимации фона как были */
 html.android #backdrop .art { animation: none !important; }
+
+/* разворот плеера: размытие фона появляется после анимации */
+body.full-player #fp-bg.on { transition: opacity .3s; }
+body.fp-opening #fp-bg.on { opacity: 0; }
+body.full-player #player { will-change: transform; }
+body.fp-opening #player * { animation-play-state: paused; }

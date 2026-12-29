@@ -197,7 +197,7 @@ function addToQueue(id, first = false) {
   userQueue = userQueue.filter((x) => x !== id);
   userQueue[first ? 'unshift' : 'push'](id);
   toast(first ? 'Сыграет следующим' : `Добавлено в очередь (всего: ${userQueue.length})`);
-  render();
+  refreshQueue();
 }
 
 // ---------- очередь: на ПК панель справа, на телефоне отдельный экран ----------
@@ -218,9 +218,13 @@ function contextName() {
 
 const upNext = () => plan.slice(position + 1).filter((id) => byId(id) && !userQueue.includes(id));
 
+// главный список не перерисовываем (он прыгал вверх), обновляем только очередь
+function refreshQueue() {
+  if (view.name === 'queue') render(); else { renderQueuePanel(); renderPlayer(); }
+}
 function queueChanged() {
   saveSession();
-  render();
+  refreshQueue();
 }
 
 function removeQueued(id) {
