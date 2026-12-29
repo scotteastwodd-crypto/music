@@ -150,3 +150,77 @@ async function verReplace(old) {
   render();
   toast('Заменено на верную версию');
 }
+
+// ---------- клипы и вырезки из фильмов ----------
+// Не трек, а звук из ролика: в названии «из фильма», «нарезка», «трейлер», очень длинный или очень короткий файл, или звук достали из видеофайла.
+const CLIP_WORDS = /\b(movie|film|scenes?|cutscene|clip|trailer|teaser|amv|fan\s*edit|gameplay|footage|episode|full\s*(?:movie|film|episode)|reaction|compilation|vine|tiktok|shorts?)\b|фильм|кино(?:\b|шн)|из\s+(?:сериала|мультфильма)|сериал|серия\b|эпизод|нарезк|вырезк|клип|трейлер|тизер|отрывок|фрагмент|реакци|приколы|мемы/i;
+function clipReason(t) {
+  if (!t || t.clipOk) return '';
+  if (t.video) return 'звук достали из видеофайла';
+  const text = `${t.title} ${t.artist} ${t.fileName || ''}`;
+  if (CLIP_WORDS.test(text)) return 'в названии: клип, фильм или нарезка';
+  if (t.duration > 600) return `слишком длинный (${fmt(t.duration)}), похоже на ролик`;
+  if (t.duration > 0 && t.duration < 45) return `слишком короткий (${fmt(t.duration)}), похоже на вырезку`;
+  return '';
+}
+const clipSuspects = () => tracks.filter((t) => clipReason(t));
+
+function clipsScreen() {
+  const list = clipSuspects();
+  const keep = async (t) => { t.clipOk = true; await done(store('tracks', 'readwrite').put(t)); render(); };
+  const row = (t) => el('div', { className: 'dl-hit ver-row' },
+    coverEl(coverUrl(t), '♪', 'small'),
+    el('span', { className: 'dl-hit-text' }, el('b', { textContent: t.title }), el('span', { textContent: `${t.artist} · ${clipReason(t)}` })),
+    el('span', { className: 'ver-actions' },
+      pill('Слушать', () => play(t.id, list.map((x) => x.id))),
+      pill('Оставить', () => keep(t)),
+      pill('Удалить', () => deleteTrack(t.id))));
+  return [
+    el('header', { className: 'top' }, iconButton('back', 'Назад', () => go({ name: 'settings' })), el('h1', { textContent: 'Клипы и вырезки' })),
+    el('div', { className: 'hint', textContent: 'Здесь треки, которые похожи не на песню, а на звук из клипа или фильма. Послушай и реши: «Оставить» (больше не покажу) или «Удалить».' }),
+    list.length > 1 && el('div', { className: 'bar' },
+      pill(`Удалить все (${list.length})`, async () => { if (await ask(`Удалить все ${list.length} треков из списка? Это нельзя отменить.`, '', false)) removeWithUndo(list.map((t) => t.id)); }, null, 'danger'),
+      pill('Оставить все', async () => { for (const t of list) { t.clipOk = true; await done(store('tracks', 'readwrite').put(t)); } render(); })),
+    ...(list.length ? list.map(row) : [el('div', { className: 'sub', textContent: 'Клипов и вырезок не найдено.' })]),
+  ].filter(Boolean);
+}
+
+// Один раз сообщаем о новых подозрительных треках (после добавления, загрузки или синхронизации)
+function clipNotice() {
+  if (typeof db === 'undefined' || !db || !tracks.length) return;
+  let seen;
+  try { seen = new Set(JSON.parse(localStorage.clipSeen || '[]')); } catch { seen = new Set(); }
+  const fresh = clipSuspects().filter((t) => !seen.has(t.id));
+  if (!fresh.length) return;
+  for (const t of fresh) seen.add(t.id);
+  try { localStorage.clipSeen = JSON.stringify([...seen]); } catch { /* не влезло */ }
+  toastAction(`Похоже на клипы или вырезки из фильмов: ${fresh.length}`, 'Проверить', () => go({ name: 'clips' }), 12000);
+}
+setTimeout(clipNotice, 12000);
+setInterval(() => { if (!document.hidden) clipNotice(); }, 60000);
+
+// Одно место для всех проверок медиатеки
+function libraryCheckSection(section) {
+  const bad = verBad().length, checked = tracks.filter((t) => t.chk).length;
+  const missing = tracks.filter((t) => !t.cover).length;
+  const clips = clipSuspects().length;
+  setTimeout(verPaint);
+  const label = (text) => el('div', { className: 'sub', textContent: text, style: 'font-weight:600;margin-top:10px' });
+  return section('Проверка медиатеки',
+    label('Треки'),
+    el('div', { className: 'bar' },
+      pill(VER.running ? 'Остановить' : 'Проверить все треки', () => { if (VER.running) VER.stop = true; else verifyAll(); }),
+      !VER.running && checked > 0 && pill('Перепроверить заново', () => verifyAll(true)),
+      bad > 0 && pill(`Подозрительные (${bad})`, () => go({ name: 'verify' })),
+      pill(clips ? `Клипы и вырезки (${clips})` : 'Клипы и вырезки', () => go({ name: 'clips' }))),
+    el('div', { id: 'ver-status', className: 'sub' }),
+    el('div', { className: 'sub', textContent: `Сверка с оригиналом: длина файла против каталога, чужая песня или версия с цензурой. Проверено ${checked} из ${tracks.length}, примерно 3 секунды на трек. «Клипы и вырезки» — звук из роликов и фильмов.` }),
+    label('Обложки'),
+    el('div', { className: 'bar' },
+      missing > 0 && pill(`Найти недостающие (${missing})`, fillMissingCovers, 'search'),
+      pill(coverHunt ? 'Остановить проверку' : 'Сверить все обложки', recheckCovers, 'search')),
+    el('div', { className: 'sub', textContent: missing ? `Без обложки: ${missing} из ${tracks.length}. Сверка ставит оригинал, если нашлась та же песня; выбранные вручную не трогает. Неподходящую можно сменить в меню трека.` : 'У всех треков есть обложки. Сверка ставит оригинал, если нашлась та же песня; выбранные вручную не трогает.' }),
+    label('Порядок'),
+    el('div', { className: 'bar' }, pill('Найти дубликаты', findDuplicates), pill('Почистить названия', cleanAllNames)),
+    el('div', { className: 'sub', textContent: 'Дубликаты — один трек, добавленный дважды. Чистка убирает из названий сайты, «official video» и подчёркивания.' }));
+}
