@@ -50,7 +50,7 @@ async function toOpus(file, kbps) {
   const channels = pcm.numberOfChannels;
   const level = measure(pcm); // громкость трека: для выравнивания, чтобы не измерять потом
 
-  const config = { codec: 'opus', sampleRate: 48000, numberOfChannels: channels, bitrate: kbps * 1000 };
+  const config = { codec: 'opus', sampleRate: 48000, numberOfChannels: channels, bitrate: kbps * 1000, opus: { application: 'audio', signal: 'music', complexity: 10, frameDuration: 20000 } }; // режим «музыка» и лучший разбор: чище звук при том же размере
   // Opus умеют не все браузеры (например, Safari на iPhone) — тогда сжимаем в AAC, родной формат Apple
   if (localStorage.forceAac === 'on' || !(await AudioEncoder.isConfigSupported(config)).supported) return toAac(pcm, kbps, level);
 
