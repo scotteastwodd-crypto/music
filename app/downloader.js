@@ -307,10 +307,12 @@ const DL_PREVIEW_AUDIO = new Audio();
 DL_PREVIEW_AUDIO.preload = 'none'; // ничего не грузит, пока не нажали ▶
 const dlPreviewStop = () => { DL_PREVIEW_AUDIO.pause(); DL_PREVIEW_AUDIO.removeAttribute('src'); DL_PREVIEW_AUDIO.load(); DLS.previewing = null; };
 DL_PREVIEW_AUDIO.addEventListener('ended', () => { dlPreviewStop(); dlPaintRes(); });
+// Играть одновременно с основным плеером нельзя — на некоторых телефонах это подвешивает звук/страницу
+audio.addEventListener('play', () => { if (DLS.previewing) { dlPreviewStop(); dlPaintRes(); } });
 function dlPreviewToggle(t) {
   const was = DLS.previewing;
   dlPreviewStop(); // всегда выгружаем прошлый отрывок, играет только один, и то недолго
-  if (was !== t.id) { DL_PREVIEW_AUDIO.src = t.preview; DL_PREVIEW_AUDIO.play().catch(() => {}); DLS.previewing = t.id; }
+  if (was !== t.id) { if (!audio.paused) audio.pause(); DL_PREVIEW_AUDIO.src = t.preview; DL_PREVIEW_AUDIO.play().catch(() => {}); DLS.previewing = t.id; }
   dlPaintRes();
 }
 
