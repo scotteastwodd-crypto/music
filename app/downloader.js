@@ -282,7 +282,6 @@ function downloaderScreen() {
   });
   const screen = [
     el('header', { className: 'top' }, iconButton('back', 'Назад', () => go2home()), el('h1', { textContent: 'Загрузчик' })),
-    dlSearchSection(),
     section('Ссылка', input, el('div', { className: 'bar dl-bar' }, paste, seg)),
     section('Куда добавить', dlDestination(),
       el('div', { className: 'hint', textContent: 'Скачанные треки сразу появляются в медиатеке. Для плейлиста или альбома по умолчанию создаётся плейлист с тем же названием. Длинный плейлист Spotify можно разбить на части по 100 треков: вставь все ссылки сразу, выбери один плейлист (или «Новый плейлист…») и всё соберётся в него. Позже можно докачать ещё части: уже скачанные треки пропускаются.' }),
@@ -293,6 +292,7 @@ function downloaderScreen() {
     dlAddedList() && section('Добавлено сейчас', dlAddedList()),
     section('', keys,
       el('div', { className: 'hint', textContent: 'Треки Spotify ищутся на YouTube Music: длина должна совпасть со Spotify, теги и квадратная обложка берутся оттуда же. Файлы хранятся только в медиатеке, лишних копий на диске не остаётся.' })),
+    dlSearchSection(),
   ];
   setTimeout(dlPaint);
   return screen;

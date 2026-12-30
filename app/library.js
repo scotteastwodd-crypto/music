@@ -15,14 +15,18 @@ function duplicateGroups() {
   }
   const result = [];
   for (const list of groups.values()) {
-    // разные версии (ремикс, длинная) отличаются длиной — их не трогаем
-    const used = new Set();
-    for (const t of list) {
-      if (used.has(t)) continue;
-      const same = list.filter((x) => !used.has(x) && Math.abs((x.duration || 0) - (t.duration || 0)) <= 3);
-      same.forEach((x) => used.add(x));
-      if (same.length > 1) result.push(same);
+    // разные версии (ремикс, длинная) отличаются длиной сильно — их не трогаем,
+    // а мелкую разницу в пару секунд (разная перекачка одного трека) считаем тем же треком
+    const sorted = [...list].sort((a, b) => (a.duration || 0) - (b.duration || 0));
+    let group = [];
+    for (const t of sorted) {
+      if (group.length && (t.duration || 0) - (group[group.length - 1].duration || 0) > 8) {
+        if (group.length > 1) result.push(group);
+        group = [];
+      }
+      group.push(t);
     }
+    if (group.length > 1) result.push(group);
   }
   return result;
 }

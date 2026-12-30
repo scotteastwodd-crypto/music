@@ -64,6 +64,15 @@ h3 { font-size: 16px; }
 .update { background: var(--accent); color: #06130e; }
 
 .search { display: block; margin: 12px 24px; width: min(440px, calc(100% - 48px)); padding: 14px 20px; border: 0; border-radius: 30px; background: var(--card); font-size: 16px; user-select: text; }
+
+/* Строка поиска как в Spotify: пилюля по центру шапки */
+.search-top-header { justify-content: center; padding: 16px 24px; }
+.search-top { display: flex; align-items: center; gap: 10px; width: min(480px, 100%); padding: 0 18px; height: 46px; border-radius: 23px; background: var(--card); }
+.search-top:focus-within { background: var(--hover); box-shadow: 0 0 0 2px var(--accent2, #fff2) inset; }
+.search-top .ico { flex: none; width: 20px; height: 20px; opacity: .75; }
+.search-top-input { flex: 1; min-width: 0; border: 0; background: transparent; font-size: 15px; font-weight: 600; user-select: text; }
+.search-top-input::placeholder { color: var(--muted); font-weight: 600; }
+@media (max-width: 760px) { .search-top-header { padding: 14px 16px; } .search-top { width: 100%; } }
 .empty { padding: 32px 24px; color: var(--muted); }
 
 section { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; margin: 12px 24px; padding: 18px; border-radius: 14px; background: var(--card); max-width: 560px; }

@@ -1190,12 +1190,17 @@ function settingsScreen() {
 }
 
 function searchScreen() {
-  const input = el('input', { className: 'search', placeholder: 'Что хочешь послушать?', value: query });
+  // на телефоне поиск уже открывается отдельной кнопкой снизу — строка как в Spotify нужна только на ПК
+  const phone = isPhone();
+  const input = el('input', { className: phone ? 'search' : 'search-top-input', placeholder: 'Что хочешь послушать?', value: query });
+  const header = phone
+    ? el('header', { className: 'top' }, el('h1', { textContent: 'Поиск' }))
+    : el('header', { className: 'top search-top-header' }, el('div', { className: 'search-top' }, icon('search'), input));
   const results = el('div');
   const fill = () => results.replaceChildren(...searchResults(input, fill).filter(Boolean));
   input.oninput = () => { query = input.value; fill(); };
   fill();
-  return [el('header', { className: 'top' }, el('h1', { textContent: 'Поиск' })), input, results, typeof webSearchBlock === 'function' && webSearchBlock(() => input.value)];
+  return [header, phone && input, results, typeof webSearchBlock === 'function' && webSearchBlock(() => input.value)];
 }
 
 function playlistScreen(ids) {
