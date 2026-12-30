@@ -309,7 +309,10 @@ const dlPreviewStop = () => { DL_PREVIEW_AUDIO.pause(); DL_PREVIEW_AUDIO.removeA
 DL_PREVIEW_AUDIO.addEventListener('ended', () => { dlPreviewStop(); dlPaintRes(); });
 // Играть одновременно с основным плеером нельзя — на некоторых телефонах это подвешивает звук/страницу
 audio.addEventListener('play', () => { if (DLS.previewing) { dlPreviewStop(); dlPaintRes(); } });
+let dlPreviewBusy = false;
 function dlPreviewToggle(t) {
+  if (dlPreviewBusy) return; // защита от дребезга при быстрых повторных нажатиях
+  dlPreviewBusy = true; setTimeout(() => { dlPreviewBusy = false; }, 250);
   const was = DLS.previewing;
   dlPreviewStop(); // всегда выгружаем прошлый отрывок, играет только один, и то недолго
   if (was !== t.id) { if (!audio.paused) audio.pause(); DL_PREVIEW_AUDIO.src = t.preview; DL_PREVIEW_AUDIO.play().catch(() => {}); DLS.previewing = t.id; }
