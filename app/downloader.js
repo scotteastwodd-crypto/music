@@ -300,7 +300,19 @@ function downloaderScreen() {
 const go2home = () => go({ name: 'home' });
 
 // ---------- Поиск по названию и исполнителю (каталог Apple Music: варианты и оригинальные обложки синглов) ----------
-const DLS = { q: '', res: [], yt: [], busy: false, pick: new Map(), timer: 0, ticket: 0 };
+const DLS = { q: '', res: [], yt: [], busy: false, pick: new Map(), timer: 0, ticket: 0, previewing: null };
+// Прослушать отрывок перед скачиванием: 30-секундный превью-файл от Apple, стримится и не сохраняется —
+// памяти ест копейки (один небольшой аудиопоток вместо целого трека)
+const DL_PREVIEW_AUDIO = new Audio();
+DL_PREVIEW_AUDIO.preload = 'none'; // ничего не грузит, пока не нажали ▶
+const dlPreviewStop = () => { DL_PREVIEW_AUDIO.pause(); DL_PREVIEW_AUDIO.removeAttribute('src'); DL_PREVIEW_AUDIO.load(); DLS.previewing = null; };
+DL_PREVIEW_AUDIO.addEventListener('ended', () => { dlPreviewStop(); dlPaintRes(); });
+function dlPreviewToggle(t) {
+  const was = DLS.previewing;
+  dlPreviewStop(); // всегда выгружаем прошлый отрывок, играет только один, и то недолго
+  if (was !== t.id) { DL_PREVIEW_AUDIO.src = t.preview; DL_PREVIEW_AUDIO.play().catch(() => {}); DLS.previewing = t.id; }
+  dlPaintRes();
+}
 
 // Нестрогое сравнение: кириллица переводится в латиницу, а похоже звучащие буквы сливаются (ж/zh/j, х/kh/h, й/y/i и т. д.)
 const DL_RU = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'kh', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'shch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya', і: 'i', ї: 'yi', є: 'ye', ґ: 'g' };
@@ -375,6 +387,7 @@ async function dlSearch(q) {
         year: (r.releaseDate || '').slice(0, 4), dur: r.trackTimeMillis || 0, explicit: r.trackExplicitness === 'explicit',
         small: String(r.artworkUrl100 || '').replace('100x100bb', '200x200bb'),
         cover: String(r.artworkUrl100 || '').replace('100x100bb', '1200x1200bb'),
+        preview: r.previewUrl || '', // 30-секундный отрывок от Apple — только для прослушать, не скачивается
       });
     }
     if (ticket !== DLS.ticket) return;
@@ -416,11 +429,16 @@ function dlPaintRes() {
   for (const t of shown) {
     if (t.ytOnly && t === DLS.yt[0]) box.append(el('div', { className: 'sub', textContent: 'Ещё на YouTube Music:' }));
     const on = DLS.pick.has(t.id);
+    const playing = DLS.previewing === t.id;
+    const preview = t.preview && el('button', { className: 'dl-hit-preview' + (playing ? ' playing' : ''), title: playing ? 'Остановить' : 'Прослушать 30 секунд' },
+      el('span', { textContent: playing ? '⏸' : '▶' }));
+    if (preview) preview.onclick = (e) => { e.stopPropagation(); dlPreviewToggle(t); };
     const row = el('button', { className: 'dl-hit' + (on ? ' on' : ''), title: 'Нажми, чтобы выбрать' },
       el('img', { className: 'dl-hit-cover' + (t.ytOnly ? ' wide' : ''), src: t.small, loading: 'lazy', alt: '' }),
       el('span', { className: 'dl-hit-text' },
         el('b', { textContent: t.title + (t.explicit ? ' 🅴' : '') }),
         el('span', { textContent: [t.artist, t.album, t.year].filter(Boolean).join(' · ') })),
+      preview,
       el('span', { className: 'dl-hit-dur', textContent: t.dur ? `${Math.floor(t.dur / 60000)}:${String(Math.floor(t.dur / 1000) % 60).padStart(2, '0')}` : '' }),
       el('span', { className: 'dl-hit-mark', textContent: on ? '✓' : '+' }));
     row.onclick = () => { if (DLS.pick.has(t.id)) DLS.pick.delete(t.id); else DLS.pick.set(t.id, t); dlPaintRes(); };

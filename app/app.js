@@ -1156,6 +1156,20 @@ function overlayControls() {
 }
 
 
+// Сбрасывает служебный кэш страницы (Cache Storage + service worker) и перезагружает;
+// музыку, плейлисты и настройки (localStorage/IndexedDB) не трогает
+async function clearAppCache() {
+  if (!confirm('Очистить кэш страницы и перезапустить приложение? Музыка и настройки не пострадают.')) return;
+  try {
+    if (typeof dlPreviewStop === 'function') dlPreviewStop();
+    if (typeof DLS !== 'undefined') Object.assign(DLS, { q: '', res: [], yt: [], busy: false, pick: new Map(), previewing: null });
+    if (typeof caches !== 'undefined') for (const k of await caches.keys()) await caches.delete(k);
+    for (const r of await navigator.serviceWorker?.getRegistrations?.() || []) await r.unregister();
+    if (window.desktop?.clearHttpCache) await window.desktop.clearHttpCache();
+  } catch { /* не критично */ }
+  location.reload();
+}
+
 function settingsScreen() {
   const now = tracks.reduce((sum, t) => sum + storedSize(t), 0);
   const before = tracks.reduce((sum, t) => sum + (t.video ? storedSize(t) : t.size), 0); // у видео считаем только звук
@@ -1182,7 +1196,7 @@ function settingsScreen() {
     section('Резервная копия', el('div', { className: 'bar' }, pill('Сохранить резервную копию', saveBackup), pill('Только настройки и плейлисты', saveSettingsBackup), pill('Вернуть настройки из файла', restoreSettingsBackup), pill('Что нового', () => showWhatsNew(true))),
       el('div', { className: 'sub', textContent: 'Резервная копия — вся музыка, плейлисты и лайки в файлах .zip: их можно хранить где угодно, а вернуть через «Добавить».' })),
     (tgShared() && !tgToken()) ? section('Музыка из Telegram', el('div', { className: 'bar' }, pill('Подключить Telegram', () => go({ name: 'telegram' }))), el('div', { className: 'sub', textContent: 'Пересылаешь музыку нашему боту в Telegram, и она сама появляется здесь. Нажми и следуй шагам.' })) : telegramSection(section),
-    section('Если что-то не работает', el('div', { className: 'bar' }, pill('Диагностика', () => go({ name: 'diag' }))), el('div', { className: 'sub', textContent: 'Проверит интернет, бота, вход в Google и память, скажет, что сломалось, и подскажет, как исправить.' })),
+    section('Если что-то не работает', el('div', { className: 'bar' }, pill('Диагностика', () => go({ name: 'diag' })), pill('Очистить кэш', clearAppCache)), el('div', { className: 'sub', textContent: 'Проверит интернет, бота, вход в Google и память, скажет, что сломалось, и подскажет, как исправить. «Очистить кэш» сбрасывает только служебные файлы страницы (не музыку и не настройки) и перезагружает приложение — помогает, если что-то выглядит или работает не так после обновления.' })),
     section('Сжатие новых треков', ...qualityControls(),
       el('div', { className: 'sub', textContent: before > now ? `Сжатие сэкономило ${size(before - now)}` : 'Новые треки сжимаются при добавлении' })),
     (isAndroidApp() || isDesktopApp()) && section('Приложение', updateButton(), pill(`Проверить обновление (сейчас ${APP_VERSION})`, () => checkUpdate(true))),
@@ -1361,6 +1375,7 @@ function renderPlayer() {
 
 let enterTimer;
 function go(next, back = false) {
+  if (next.name !== 'search' && typeof dlPreviewStop === 'function' && DLS.previewing) dlPreviewStop();
   if (!back) rememberView(next);
   listQuery = '';
   const tabs = ['home', 'search', 'library'];
