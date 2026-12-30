@@ -1199,16 +1199,21 @@ function libSearchScreen() {
   return [el('header', { className: 'top' }, el('h1', { textContent: 'Поиск по медиатеке' })), input, results, typeof webSearchBlock === 'function' && webSearchBlock(() => input.value)];
 }
 
-// Экран «Поиск»: ищет не по уже скачанным трекам, а новые треки для скачивания (как в Загрузчике),
-// строка поиска — пилюля по центру сверху, как в Spotify (и на ПК, и на телефоне)
-function searchScreen() {
+// Строка поиска новых треков для скачивания — пилюля по центру сверху, как в Spotify.
+// Показывается на каждом экране (и на ПК, и на телефоне), а не только на отдельной вкладке «Поиск»
+function searchTopBar() {
   const input = el('input', { className: 'search-top-input', type: 'search', value: DLS.q, placeholder: 'Что хочешь послушать?', autocomplete: 'off' });
-  input.oninput = () => { DLS.q = input.value; clearTimeout(DLS.timer); DLS.timer = setTimeout(() => dlSearch(DLS.q), 450); };
-  input.onkeydown = (e) => { if (e.key === 'Enter') { clearTimeout(DLS.timer); dlSearch(DLS.q); } };
-  const header = el('header', { className: 'top search-top-header' }, el('div', { className: 'search-top' }, icon('search'), input));
+  const open = () => { if (view.name !== 'search') go({ name: 'search' }); };
+  input.onfocus = open;
+  input.oninput = () => { open(); DLS.q = input.value; clearTimeout(DLS.timer); DLS.timer = setTimeout(() => dlSearch(DLS.q), 450); };
+  input.onkeydown = (e) => { if (e.key === 'Enter') { open(); clearTimeout(DLS.timer); dlSearch(DLS.q); } };
+  return el('header', { className: 'top search-top-header' }, el('div', { className: 'search-top' }, icon('search'), input));
+}
+
+// Экран «Поиск»: ищет не по уже скачанным трекам, а новые треки для скачивания (как в Загрузчике)
+function searchScreen() {
   setTimeout(dlPaintRes);
   return [
-    header,
     el('div', { id: 'dl-res', className: 'dl-res' }),
     el('div', { id: 'dl-pickbar', className: 'dl-pickbar', hidden: true }),
     el('div', { className: 'hint', textContent: 'Выбери один или несколько вариантов: обложка берётся оригинальная (как у сингла), звук ищется на YouTube Music с проверкой длины.' }),
@@ -1284,12 +1289,14 @@ function render() {
   } else {
     const screens = { queue: queueScreen, home: homeScreen, library: libraryScreen, settings: settingsScreen, downloader: downloaderScreen, remote: remoteScreen, telegram: telegramScreen, diag: diagScreen, verify: verifyScreen, clips: clipsScreen, similar: similarScreen, search: searchScreen, libsearch: libSearchScreen, top: statsScreen, recent: statsScreen, fresh: statsScreen, forgotten: statsScreen };
     parts = (screens[view.name] || playlistScreen)(ids);
+    // пилюля поиска новых треков — как в Spotify, видна поверх любого экрана, не только вкладки «Поиск»
+    parts = [searchTopBar(), ...parts];
   }
-  const typing = document.activeElement?.matches?.('#main input.search') ? document.activeElement : null;
+  const typing = document.activeElement?.matches?.('#main input.search, #main input.search-top-input') ? document.activeElement : null;
   main.replaceChildren(...parts.filter(Boolean));
   main.scrollTop = scroll;
   if (typing) {
-    const input = main.querySelector('input.search');
+    const input = main.querySelector('input.search, input.search-top-input');
     input?.focus();
     input?.setSelectionRange(input.value.length, input.value.length);
   }
