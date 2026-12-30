@@ -233,7 +233,7 @@ function keepSearch() {
 }
 // запрос запоминаем, когда по нему что-то открыли или включили
 document.querySelector('#main').addEventListener('click', (e) => {
-  if (view.name === 'search' && e.target.closest('.row[data-id], .found')) keepSearch();
+  if (view.name === 'libsearch' && e.target.closest('.row[data-id], .found')) keepSearch();
 }, true);
 
 // что показать под строкой поиска: исполнители, плейлисты, треки
@@ -425,12 +425,12 @@ document.addEventListener('keydown', (e) => {
   if (document.querySelector('dialog[open]')) return;
   if ((e.ctrlKey || e.metaKey) && e.code === 'KeyF') {
     e.preventDefault();
-    if (view.name !== 'search') go({ name: 'search' });
+    if (view.name !== 'libsearch') go({ name: 'libsearch' });
     return $('#main input.search')?.select();
   }
   if ((e.ctrlKey || e.metaKey) && e.code === 'KeyA' && !e.target.closest('input, textarea, select') && !isPhone()) {
     const ids = visibleIds();
-    if (ids.length && ['home', 'liked', 'top', 'recent', 'fresh', 'forgotten', 'playlist', 'search'].includes(view.name)) {
+    if (ids.length && ['home', 'liked', 'top', 'recent', 'fresh', 'forgotten', 'playlist', 'libsearch'].includes(view.name)) {
       e.preventDefault();
       if (!selecting) selecting = { target: null, ids: new Set() };
       for (const id of ids) selecting.ids.add(id);

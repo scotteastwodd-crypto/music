@@ -376,7 +376,7 @@ function visibleIds() {
   if (view.name === 'playlist') {
     return (playlists.find((p) => p.id === view.id)?.tracks || []).filter(byId);
   }
-  if (view.name === 'search') {
+  if (view.name === 'libsearch') {
     return smartFind(query);
   }
   return tracks.map((t) => t.id);
@@ -463,7 +463,7 @@ function trackList(ids, options = {}) {
 
 // в поиске найденные буквы выделяем
 function hl(text) {
-  const q = view.name === 'search' ? String(query || '').trim() : '';
+  const q = view.name === 'libsearch' ? String(query || '').trim() : '';
   if (!q || !text) return [text];
   const words = [...new Set(q.toLowerCase().split(/\s+/).filter((w) => w.length > 0))].map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   if (!words.length) return [text];
@@ -1079,7 +1079,7 @@ function libraryScreen() {
   let body;
   if (filter === 'artists') {
     const list = artistList(sort);
-    body = list.length ? list.map((a) => item(a.name, `Треков: ${a.count}`, coverEl(a.cover ? coverUrl(a.cover) : null, '☺', 'round-cover'), () => { query = a.name; go({ name: 'search' }); }))
+    body = list.length ? list.map((a) => item(a.name, `Треков: ${a.count}`, coverEl(a.cover ? coverUrl(a.cover) : null, '☺', 'round-cover'), () => { query = a.name; go({ name: 'libsearch' }); }))
       : [empty('Пока нет треков')];
   } else if (filter === 'downloaded') {
     const ids = tracks.filter((t) => onDevice.has(t.id)).map((t) => t.id);
@@ -1189,18 +1189,30 @@ function settingsScreen() {
   ];
 }
 
-function searchScreen() {
-  // на телефоне поиск уже открывается отдельной кнопкой снизу — строка как в Spotify нужна только на ПК
-  const phone = isPhone();
-  const input = el('input', { className: phone ? 'search' : 'search-top-input', placeholder: 'Что хочешь послушать?', value: query });
-  const header = phone
-    ? el('header', { className: 'top' }, el('h1', { textContent: 'Поиск' }))
-    : el('header', { className: 'top search-top-header' }, el('div', { className: 'search-top' }, icon('search'), input));
+// Поиск по своей уже скачанной медиатеке (из списка исполнителей и т. п., не из нижней/боковой кнопки «Поиск»)
+function libSearchScreen() {
+  const input = el('input', { className: 'search', placeholder: 'Что хочешь послушать?', value: query });
   const results = el('div');
   const fill = () => results.replaceChildren(...searchResults(input, fill).filter(Boolean));
   input.oninput = () => { query = input.value; fill(); };
   fill();
-  return [header, phone && input, results, typeof webSearchBlock === 'function' && webSearchBlock(() => input.value)];
+  return [el('header', { className: 'top' }, el('h1', { textContent: 'Поиск по медиатеке' })), input, results, typeof webSearchBlock === 'function' && webSearchBlock(() => input.value)];
+}
+
+// Экран «Поиск»: ищет не по уже скачанным трекам, а новые треки для скачивания (как в Загрузчике),
+// строка поиска — пилюля по центру сверху, как в Spotify (и на ПК, и на телефоне)
+function searchScreen() {
+  const input = el('input', { className: 'search-top-input', type: 'search', value: DLS.q, placeholder: 'Что хочешь послушать?', autocomplete: 'off' });
+  input.oninput = () => { DLS.q = input.value; clearTimeout(DLS.timer); DLS.timer = setTimeout(() => dlSearch(DLS.q), 450); };
+  input.onkeydown = (e) => { if (e.key === 'Enter') { clearTimeout(DLS.timer); dlSearch(DLS.q); } };
+  const header = el('header', { className: 'top search-top-header' }, el('div', { className: 'search-top' }, icon('search'), input));
+  setTimeout(dlPaintRes);
+  return [
+    header,
+    el('div', { id: 'dl-res', className: 'dl-res' }),
+    el('div', { id: 'dl-pickbar', className: 'dl-pickbar', hidden: true }),
+    el('div', { className: 'hint', textContent: 'Выбери один или несколько вариантов: обложка берётся оригинальная (как у сингла), звук ищется на YouTube Music с проверкой длины.' }),
+  ];
 }
 
 function playlistScreen(ids) {
@@ -1270,7 +1282,7 @@ function render() {
     parts = [el('header', { className: 'top' }, el('h1', { textContent: 'Отметь треки' })),
       ids.length ? trackList(ids) : empty('Все загруженные треки уже в этом плейлисте'), selectionBar()];
   } else {
-    const screens = { queue: queueScreen, home: homeScreen, library: libraryScreen, settings: settingsScreen, downloader: downloaderScreen, remote: remoteScreen, telegram: telegramScreen, diag: diagScreen, verify: verifyScreen, clips: clipsScreen, similar: similarScreen, search: searchScreen, top: statsScreen, recent: statsScreen, fresh: statsScreen, forgotten: statsScreen };
+    const screens = { queue: queueScreen, home: homeScreen, library: libraryScreen, settings: settingsScreen, downloader: downloaderScreen, remote: remoteScreen, telegram: telegramScreen, diag: diagScreen, verify: verifyScreen, clips: clipsScreen, similar: similarScreen, search: searchScreen, libsearch: libSearchScreen, top: statsScreen, recent: statsScreen, fresh: statsScreen, forgotten: statsScreen };
     parts = (screens[view.name] || playlistScreen)(ids);
   }
   const typing = document.activeElement?.matches?.('#main input.search') ? document.activeElement : null;
@@ -1554,7 +1566,7 @@ function trackMenu(id, anchor, extras = []) {
     option('Играть следующим', () => addToQueue(id, true)),
     option('Добавить в очередь', () => addToQueue(id)),
     el('hr'),
-    option('Все треки исполнителя', () => { query = t.artist; go({ name: 'search' }); }),
+    option('Все треки исполнителя', () => { query = t.artist; go({ name: 'libsearch' }); }),
     option('Скопировать «Артист — Название»', async () => { const text = `${t.artist} — ${t.title}`; try { await navigator.clipboard.writeText(text); toast('Скопировано: ' + text); } catch { toast('Не удалось скопировать'); } }),
     option('Изменить название…', () => editTrack(id)),
     option(t.cover ? 'Сменить обложку…' : 'Найти обложку…', () => pickCover(id)),

@@ -86,7 +86,7 @@ function setContext(id, list) {
   modeKey = modeKeyNow();
   applyModes(modeKey);
   // найденное поиском и одиночный трек продолжаются автовоспроизведением
-  loops = view.name !== 'search' && (list.length > 1 || view.name === 'playlist' || view.name === 'liked');
+  loops = view.name !== 'libsearch' && (list.length > 1 || view.name === 'playlist' || view.name === 'liked');
   autoAdded = new Set();
   userQueue = userQueue.filter((x) => x !== id);
   arrange(id);
@@ -426,6 +426,6 @@ function trackEnded() {
 function sourceNow() {
   const p = view.name === 'playlist' ? playlists.find((x) => x.id === view.id) : null;
   if (p) return { kind: 'Из плейлиста', name: p.name, view: { name: 'playlist', id: p.id } };
-  const names = { liked: 'Любимые', top: 'Часто слушаю', recent: 'Недавно', fresh: 'Новые', forgotten: 'Забытые', search: 'Поиск' };
+  const names = { liked: 'Любимые', top: 'Часто слушаю', recent: 'Недавно', fresh: 'Новые', forgotten: 'Забытые', libsearch: 'Поиск' };
   return { kind: 'Играет из', name: names[view.name] || 'Моя музыка', view: names[view.name] ? { name: view.name } : { name: 'home' } };
 }

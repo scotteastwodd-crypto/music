@@ -45,7 +45,7 @@ async function refresh() {
   while (dragging || document.querySelector('dialog[open]') || !$('#menu').hidden) await new Promise((ok) => setTimeout(ok, 500));
   await load();
   if (view.name === 'playlist' && !playlists.some((p) => p.id === view.id)) view = { name: 'home' };
-  if (view.name !== 'search') render();
+  if (view.name !== 'search' && view.name !== 'libsearch') render();
 }
 
 function lastSynced() {
