@@ -251,7 +251,9 @@ async function processPcm(pcm, total) {
     const { trim, low, clip } = bassStages(context);
     chain.push(trim, low, clip);
   }
-  chain.reduce((from, to) => from.connect(to), source).connect(context.destination);
+  let last = chain.reduce((from, to) => from.connect(to), source);
+  if (loudMax()) { const guard = peakGuard(context); last.connect(guard.input); last = guard.output; }
+  last.connect(context.destination);
   source.start();
   return context.startRendering();
 }

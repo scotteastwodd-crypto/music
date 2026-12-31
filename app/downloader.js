@@ -144,6 +144,7 @@ function dlStatusText() {
   const parts = [DL.status.replace('Файлы в выбранной папке', 'Треки в медиатеке')];
   if (DL.done) parts.push(`в медиатеке: ${DL.done}`);
   if (DL.failed) parts.push(`не добавилось: ${DL.failed}`);
+  if (dlWaiting.length) parts.push(`в очереди: ${dlWaiting.length}`);
   return parts.filter(Boolean).join('  ·  ');
 }
 
@@ -200,27 +201,33 @@ async function dlLoop() {
     render();
     dlPaint();
     if (DL.done || DL.failed) toast(`Загрузчик: в медиатеке ${DL.done}` + (DL.failed ? `, не добавилось ${DL.failed}` : ''));
+    const next = dlWaiting.shift();
+    if (next) dlStart(next.url, next.dest);
   }
 }
 
-async function dlStart(override) {
-  if (DL.running) return;
+async function dlStart(override, dest) {
+  if (DL.running || DL.starting) return;
   if (override && DL.dest === 'auto') DL.dest = 'none'; // отдельные треки из поиска: без плейлиста, если не выбран
   const link = override || DL.url;
   if (!link.trim()) return toast('Сначала вставь ссылку');
+  DL.starting = true;
   try {
     await DLX.start(link, { mode: DL.mode, uncensored: DL.unc, spId: localStorage.spId || '', spSecret: localStorage.spSecret || '' });
   } catch (e) {
     return toast(dlError(e));
+  } finally {
+    DL.starting = false;
   }
-  Object.assign(DL, { running: true, pct: -1, status: 'Запускаю…', done: 0, failed: 0, added: [], destAtStart: DL.dest, lastRender: Date.now() });
-  dlJobSave({ urls: link.split(/[\s,]+/).filter((u) => /^(https?:|mymusic-track:)/i.test(u)), done: 0, dest: DL.dest, mode: DL.mode, unc: DL.unc, at: Date.now() });
+  Object.assign(DL, { running: true, pct: -1, status: 'Запускаю…', done: 0, failed: 0, added: [], destAtStart: dest ?? DL.dest, lastRender: Date.now() });
+  dlJobSave({ urls: link.split(/[\s,]+/).filter((u) => /^(https?:|mymusic-track:)/i.test(u)), done: 0, dest: DL.destAtStart, mode: DL.mode, unc: DL.unc, at: Date.now() });
   render();
   dlLoop();
 }
 
 async function dlStop() {
   DL.cancelling = true;
+  dlWaiting.length = 0;
   DL.status = 'Останавливаю…';
   dlPaint();
   await DLX.cancel().catch(() => {});
@@ -423,6 +430,32 @@ function dlPickUrl(t) {
   return 'mymusic-track://x?' + p.toString().replace(/\+/g, '%20');
 }
 
+// Быстрое добавление, как в Spotify: «+» → плейлист, и трек качается в фоне; следующие встают в очередь
+const dlWaiting = [];
+function dlQuickAdd(t, dest) {
+  const url = t.ytOnly ? `https://www.youtube.com/watch?v=${t.yid}` : dlPickUrl(t);
+  if (!DLX) return remoteSend(url, dest);
+  if (DL.running || DL.starting) {
+    dlWaiting.push({ url, dest });
+    toast(`«${t.title}» в очереди на скачивание`);
+  } else {
+    toast(`Добавляю «${t.title}»…`);
+    dlStart(url, dest);
+  }
+  dlPaintPickBar();
+}
+
+function dlQuickMenu(t, anchor) {
+  openMenu([
+    ['Только в медиатеку', () => dlQuickAdd(t, 'none')],
+    ...playlists.filter((p) => !isReader(p)).map((p) => [`В плейлист «${p.name}»`, () => dlQuickAdd(t, p.id)]),
+    ['＋ Новый плейлист…', async () => {
+      const name = await ask('Новый плейлист', `Мой плейлист №${playlists.length + 1}`);
+      if (name) dlQuickAdd(t, (await dlNewPlaylist(name)).id);
+    }],
+  ], anchor);
+}
+
 function dlPaintRes() {
   const box = document.getElementById('dl-res');
   if (!box) return;
@@ -445,7 +478,9 @@ function dlPaintRes() {
         el('span', { textContent: [t.artist, t.album, t.year].filter(Boolean).join(' · ') })),
       preview,
       el('span', { className: 'dl-hit-dur', textContent: t.dur ? `${Math.floor(t.dur / 60000)}:${String(Math.floor(t.dur / 1000) % 60).padStart(2, '0')}` : '' }),
-      el('span', { className: 'dl-hit-mark', textContent: on ? '✓' : '+' }));
+      el('span', { className: 'dl-hit-mark', textContent: on ? '✓' : '+' }),
+      el('button', { className: 'dl-hit-preview dl-hit-quick', title: 'Скачать сразу в плейлист', textContent: '⤓' }));
+    row.lastChild.onclick = (e) => { e.stopPropagation(); dlQuickMenu(t, e.currentTarget); };
     row.onclick = () => { if (DLS.pick.has(t.id)) DLS.pick.delete(t.id); else DLS.pick.set(t.id, t); dlPaintRes(); };
     box.append(row);
   }

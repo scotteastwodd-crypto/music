@@ -123,15 +123,22 @@ window.desktop?.hotkeys?.(fKeys());
 async function resumePlayback() {
   if (notLoaded()) return continueSession();
   if (!current) return;
+  // не ждём: после звонка в фоне resume() у Web Audio может не ответить вообще, и до play() дело не доходило
+  graph?.context.resume().catch(() => {});
+  const at = audio.currentTime || 0;
   try {
-    await graph?.context.resume();
-    await audio.play();
+    await Promise.race([audio.play(), new Promise((_, fail) => setTimeout(() => fail(new Error('play() не отвечает')), 2000))]);
   } catch (e) {
     console.warn('Плеер не продолжил, открываю трек заново', e);
-    await play(current, null, true, { at: audio.currentTime || 0 });
+    await play(current, null, true, { at });
   }
-  setTimeout(() => {
+  const id = current;
+  setTimeout(async () => {
     if (graph && graph.context.state !== 'running' && !audio.paused) graph.context.resume().catch(() => {});
+    // «играет», а время стоит: система отобрала звук насовсем, открываем трек заново с того же места
+    if (current === id && !audio.paused && !audio.ended && (audio.currentTime || 0) === at) {
+      await play(current, null, true, { at }).catch(console.error);
+    }
     updateMedia(true); // уведомление показывает, играет ли на самом деле
   }, 800);
 }

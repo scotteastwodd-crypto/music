@@ -987,7 +987,8 @@ addEventListener('resize', () => { const c = localStorage.compact === 'on' && !i
   new MutationObserver(() => {
     const full = document.body.classList.contains('full-player');
     if (full && !wasFull) { document.body.classList.add('fp-opening'); clearTimeout(openTimer); openTimer = setTimeout(() => document.body.classList.remove('fp-opening'), 420); }
-    if (!full) document.body.classList.remove('fp-opening');
+    // remove() даже без такого класса переписывает class и снова будит этого наблюдателя — приложение зависало намертво
+    if (!full && document.body.classList.contains('fp-opening')) document.body.classList.remove('fp-opening');
     wasFull = full;
     sync();
   }).observe(document.body, { attributes: true, attributeFilter: ['class'] });

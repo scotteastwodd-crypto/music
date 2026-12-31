@@ -5,8 +5,8 @@ const TARGET_DB = -14; // «рекомендуемый» средний уров
 // Пока трек ещё не измерен, считаем его типичным современным треком (они громкие),
 // чтобы после измерения громкость почти не менялась.
 const TYPICAL_LEVEL = { db: -9, peak: 1 };
-const BOOSTS = [[1, 'Обычная'], [1.8, 'Громко'], [3, 'Очень громко']];
-const BASSES = [[0, 'Выключен'], [3, '+3 дБ (чуть-чуть)'], [6, '+6 дБ (заметно)'], [9, '+9 дБ (мощно)'], [12, '+12 дБ (очень мощно)']];
+const BOOSTS = [[1, 'Обычная'], [1.8, 'Громко'], [3, 'Очень громко'], [5, 'Максимум']];
+const BASSES = [[0, 'Выключен'], [3, '+3 дБ (чуть-чуть)'], [6, '+6 дБ (заметно)'], [9, '+9 дБ (мощно)'], [12, '+12 дБ (очень мощно)'], [15, '+15 дБ (максимум)']];
 let boost = Number(localStorage.boost || 1);
 let bass = Number(localStorage.bass || 0);
 let userVolume = 0.8;
@@ -107,7 +107,28 @@ let sub = Number(localStorage.sub || 0);
 const SUB_GAIN = [0, 2, 2.8, 4]; // во сколько раз усиливается полоса ниже 80 Гц
 const SUB_MAKEUP = 0.9; // компрессор сам добавляет около +1 дБ: убираем, чтобы без усиления было ровно 0 дБ
 const SUB_HEADROOM = [0, 1.5, 2.5, 3.5]; // дБ запаса в общем звуке
-const bassTrim = () => (bass ? 10 ** (-bass * 0.4 / 20) / 2 : 1) * 10 ** (-SUB_HEADROOM[sub] / 20);
+// Сильное усиление громкости или баса: пики ловит общая защита на самом выходе, а не скругление баса — так нет хрипа
+const loudMax = () => boost >= 3 || bass >= 12;
+const softBass = () => bass > 0 && !loudMax();
+const bassTrim = () => (bass ? 10 ** (-bass * 0.4 / 20) / (softBass() ? 2 : 1) : 1) * 10 ** (-SUB_HEADROOM[sub] / 20);
+
+// Потолок: компрессор прижимает пики, мягкое скругление не даёт ни одному отсчёту выйти за 0,97
+function peakGuard(context) {
+  const input = context.createDynamicsCompressor();
+  input.threshold.value = -1;
+  input.knee.value = 0;
+  input.ratio.value = 20;
+  input.attack.value = 0.002;
+  input.release.value = 0.1;
+  const half = context.createGain(); // кривая скругления ждёт сигнал, заранее делённый на 2
+  half.gain.value = boost >= 5 ? 0.65 : 0.5; // на «Максимуме» чуть плотнее прижимаемся к потолку
+  const shape = context.createWaveShaper();
+  shape.curve = SOFT_CLIP;
+  const output = context.createGain();
+  output.gain.value = 0.97;
+  input.connect(half).connect(shape).connect(output);
+  return { input, output, half };
+}
 
 function subStages(context) {
   // у фильтров низа и верха параметр Q задаётся в дБ: −3,01 дБ = чистый фильтр Баттерворта (двое подряд = Линквиц-Райли 24 дБ/окт)
@@ -129,19 +150,22 @@ function subStages(context) {
   return { subIn: input, subOut: output, subLow: low };
 }
 
-// Страховка на самом выходе: сумма никогда не превысит потолок. Включается только вместе с сабвуфером,
-// без него звук идёт напрямую: лишний компрессор на слабых телефонах даёт шипение и треск.
+// Страховка на самом выходе: сумма никогда не превысит потолок. Включается вместе с сабвуфером и при сильном усилении,
+// без них звук идёт напрямую: лишний компрессор на слабых телефонах даёт шипение и треск.
 function outputGuard(context) {
   const master = context.createGain();
-  const guard = context.createDynamicsCompressor();
-  guard.threshold.value = -1;
-  guard.knee.value = 0;
-  guard.ratio.value = 20;
-  guard.attack.value = 0.002;
-  guard.release.value = 0.1;
-  guard.connect(context.destination);
-  const route = (on) => { master.disconnect(); if (on) master.connect(guard); else master.connect(context.destination); };
-  route(!!sub);
+  const guard = peakGuard(context);
+  guard.output.connect(context.destination);
+  let state = null;
+  const route = () => {
+    guard.half.gain.value = boost >= 5 ? 0.65 : 0.5;
+    const on = !!sub || loudMax();
+    if (on === state) return;
+    state = on;
+    master.disconnect();
+    master.connect(on ? guard.input : context.destination);
+  };
+  route();
   return { master, route };
 }
 
@@ -151,8 +175,8 @@ function setSub(g, at) {
     if (sub) { g.limiter.disconnect(g.trim); g.limiter.connect(g.subIn); }
     else { g.limiter.disconnect(g.subIn); g.limiter.connect(g.trim); }
     g.subOn = !!sub;
-    g.route(g.subOn);
   }
+  g.route();
 }
 
 function bassStages(context) {
@@ -164,12 +188,12 @@ function bassStages(context) {
   low.gain.value = bass;
   const clip = context.createWaveShaper();
   clip.oversample = '2x';
-  clip.curve = bass ? SOFT_CLIP : null;
+  clip.curve = softBass() ? SOFT_CLIP : null;
   return { trim, low, clip };
 }
 
 function setBass({ trim, low, clip }, at) {
-  const curve = bass ? SOFT_CLIP : null;
+  const curve = softBass() ? SOFT_CLIP : null;
   if (clip.curve === null ? curve !== null : curve === null) clip.curve = curve;
   trim.gain.setTargetAtTime(bassTrim(), at, 0.03);
   low.gain.setTargetAtTime(bass, at, 0.12);
